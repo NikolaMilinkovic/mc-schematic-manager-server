@@ -4,7 +4,16 @@
   "private": true,
   "scripts": {
     "start": "node ./bin/www",
-    "heroku-postbuild": "mkdir ./.cache && mv /app/.cache/puppeteer ./.cache"
+    "heroku-postbuild": "mkdir ./.cache && mv /app/.cache/puppeteer ./.cache",
+    "test:hash": "node --test tests/schematic-hash.test.js",
+    "migrate:hash": "node scripts/schematic-content-hash.js",
+    "test:membership": "node --test tests/collection-membership.test.js",
+    "test:summaries": "node --test tests/collection-summaries.test.js",
+    "test:tags": "node --test tests/studio-tags.test.js",
+    "test:hierarchy": "node --test tests/collection-hierarchy.test.js",
+    "test:descriptions": "node --test tests/schematic-descriptions.test.js",
+    "migrate:descriptions": "node scripts/schematic-descriptions.js",
+    "migrate:tags": "node scripts/studio-tags.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1038.0",

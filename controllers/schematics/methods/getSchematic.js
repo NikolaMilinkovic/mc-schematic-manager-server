@@ -1,5 +1,6 @@
 const { Schematic, resolveStudioContext } = require('./shared');
 const { generatePresignedGetUrl } = require('../../../utils/S3');
+const { resolveAssetTags, tagFailure } = require('../../../utils/studioTags');
 
 async function getSchematic(req, res) {
   try {
@@ -17,9 +18,9 @@ async function getSchematic(req, res) {
       schematic.image.url = await generatePresignedGetUrl(schematic.image.key);
     }
 
-    return res.json(schematic);
+    return res.json((await resolveAssetTags([schematic], studio._id))[0]);
   } catch (err) {
-    return res.status(500).json({ message: 'Error while fetching schematics' });
+    return tagFailure(res, err, 'Error while fetching schematics.');
   }
 }
 

@@ -1,15 +1,22 @@
 const {
   Schematic,
   Collection,
-  escapeRegex,
   parseCsvParam,
   resolveStudioContext,
 } = require('./shared');
+const { editableCollection, membershipFailure } = require('../../../utils/collectionMembership');
 const { generatePresignedGetUrl } = require('../../../utils/S3');
+const { resolveAssetTags, tagSearchCondition, tagFilterIds, tagFailure } = require('../../../utils/studioTags');
 
 async function getAllSchematics(req, res) {
   try {
-    const { studio } = await resolveStudioContext(req);
+    const context = await resolveStudioContext(req);
+    const { studio } = context;
+    let membershipIds;
+    if (req.query.membershipCollectionId !== undefined) {
+      const { collection } = await editableCollection(req, req.query.membershipCollectionId, { context, includeMembers: true });
+      membershipIds = new Set((collection.schematics || []).map(String));
+    }
     if (!studio) {
       return res.status(200).json({ schematics: [], totalCount: 0, page: 1, pageSize: 100 });
     }
@@ -17,7 +24,7 @@ async function getAllSchematics(req, res) {
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize, 10) || 100));
     const search = req.query.search?.trim() || '';
-    const tags = parseCsvParam(req.query.tags);
+    const tagIds = await tagFilterIds(studio._id, req.query);
     const collections = parseCsvParam(req.query.collections);
 
     const filter = { studio_id: studio._id };
@@ -32,18 +39,10 @@ async function getAllSchematics(req, res) {
     }
 
     if (search) {
-      const escapedSearch = escapeRegex(search);
-      filter.$or = [
-        { name: { $regex: escapedSearch, $options: 'i' } },
-        { tags: { $regex: escapedSearch, $options: 'i' } },
-      ];
+      Object.assign(filter, await tagSearchCondition(studio._id, search));
     }
 
-    if (tags.length > 0) {
-      filter.tags = {
-        $in: tags.map((tag) => new RegExp(`^${escapeRegex(tag)}$`, 'i')),
-      };
-    }
+    if (tagIds !== undefined) filter.tag_ids = { $in: tagIds };
 
     const [schematicDocs, totalCount] = await Promise.all([
       Schematic.find(filter)
@@ -57,17 +56,19 @@ async function getAllSchematics(req, res) {
     ]);
 
     const schematics = await Promise.all(
-      schematicDocs.map(async (s) => {
+      (await resolveAssetTags(schematicDocs, studio._id)).map(async (s) => {
         if (s.image?.key) {
           s.image.url = await generatePresignedGetUrl(s.image.key);
         }
+        if (membershipIds) s.isInCollection = membershipIds.has(String(s._id));
         return s;
       }),
     );
 
     return res.status(200).json({ schematics, totalCount, page, pageSize });
   } catch (err) {
-    return res.status(500).send('Error while fetching schematics');
+    if (req.query.membershipCollectionId !== undefined) return membershipFailure(res, err);
+    return tagFailure(res, err, 'Error while fetching schematics.');
   }
 }
 

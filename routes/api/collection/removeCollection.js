@@ -1,58 +1,48 @@
 const express = require('express');
 const { removeFromCloudinary } = require('../../../services/cloudinary');
-const router = express.Router();
-const { ObjectId } = require('mongodb');
 const Collection = require('../../../models/collection');
 const User = require('../../../models/user');
+const { editableCollection, membershipError } = require('../../../utils/collectionMembership');
+const { tagTransaction } = require('../../../utils/studioTags');
+const { hierarchySnapshot, requireNode } = require('../../../utils/collectionHierarchy');
+const router = express.Router();
 
-
-router.post('/:id',
-  async(req, res) => {
-    try{
-      const id = req.params.id
-      const cachedCollection = await Collection.findOne({ _id: id });
-      const sessionId = req.headers['authorization'];
-      let user;
-
-      // Handle user
-      if(req.user.role === 'owner'){
-        user = await User.findOneAndUpdate(
-          { session_id: sessionId },
-          { $pull: { collections: id } },
-          { new: true }
-        )
-      } else {
-        user = await User.findOneAndUpdate(
-          { _id: req.user.parent_user_id },
-          { $pull: { collections: id } },
-          { new: true }
-        )
+router.post('/:id', async (req, res) => {
+  try {
+    const { collection, ownerUser } = await editableCollection(req, req.params.id, {
+      permission: 'remove_collection', fields: '_id image',
+    });
+    const deleted = await tagTransaction(async session => {
+      const nodes = await hierarchySnapshot(ownerUser._id, session, { lock: true });
+      requireNode(nodes, collection._id);
+      if (nodes.some(node => String(node.parent_id) === String(collection._id))) {
+        throw membershipError(409, 'Move or remove child collections before deleting this collection.', { code: 'COLLECTION_HAS_CHILDREN' });
       }
-      if (!user) {
-        return res.status(404).send('User not found');
+      const removed = await Collection.findOneAndDelete({ _id: collection._id }, { session }).select('_id image').lean();
+      if (!removed) throw membershipError(404, 'Collection not found.');
+      await User.updateOne({ _id: ownerUser._id }, { $pull: { collections: collection._id } }, { session });
+      return removed;
+    });
+
+    let cleanupWarning = false;
+    if (deleted.image?.publicId) {
+      try {
+        await removeFromCloudinary(deleted.image.publicId);
+      } catch (error) {
+        cleanupWarning = true;
+        console.error('Collection removed; image cleanup failed.', error.message);
       }
-      
-      if (!cachedCollection) {
-        return res.status(404).send('Collection not found');
-      }
-
-
-
-      // Handle collection
-      const collection = await Collection.findOneAndDelete({ _id: id });
-      if (!collection) {
-        return res.status(404).send('Schematic not found');
-      }
-
-      // Removes the img from Cloudinary
-      await removeFromCloudinary(cachedCollection.image.publicId);
-
-      res.status(200).json({ message: 'Collection removed successfuly!', status: 200 });
-    } catch(err){
-      console.log(err)
-      res.status(500).json({ message: 'Error while updating the profile', status: 500 });
     }
+    return res.status(200).json({
+      message: cleanupWarning ? 'Collection removed; image cleanup needs attention.' : 'Collection removed successfully!',
+      status: 200,
+    });
+  } catch (error) {
+    return res.status(error.status || 500).json({
+      message: error.status ? error.message : 'Could not remove collection. Reload to check the result before retrying.',
+      ...(typeof error.code === 'string' ? { code: error.code } : {}),
+    });
   }
-)
+});
 
 module.exports = router;

@@ -1,98 +1,118 @@
 const express = require('express');
-const { uploadToCloudinary, removeFromCloudinary } = require('../../../services/cloudinary');
-const router = express.Router();
-const { ObjectId } = require('mongodb');
+const {
+  uploadToCloudinary,
+  removeFromCloudinary,
+} = require('../../../services/cloudinary');
 const multer = require('multer');
-const upload = multer();
-const { body, check, validationResult } = require('express-validator');
+const { body, validationResult } = require('express-validator');
 const Collection = require('../../../models/collection');
-const User = require('../../../models/user');
-const { normalizeTags } = require('../../../utils/tags');
+const { editableCollection } = require('../../../utils/collectionMembership');
+const {
+  assignmentIds,
+  validateTagIds,
+  touchTagIds,
+  tagTransaction,
+  tagError,
+  tagFailure,
+} = require('../../../utils/studioTags');
+const router = express.Router();
+const upload = multer();
 
-
-router.post('/:id',
+router.post(
+  '/:id',
   upload.single('avatar'),
-  [
-    body('name').notEmpty().withMessage('Name is required').escape(),
-    body('tags').notEmpty().withMessage('Tags are required').escape(),
-  ],
-  async(req, res) => {
-    // Validation of input
-    const errors = validationResult(req)
-    if (!errors.isEmpty()){
-      return res.status(400).json({ errors: errors.array() })
-    }
-
-    try{
-    // =========================[EXTRACT DATA]=========================
-      const id = req.params.id
-      const { avatar, name, blurHash, blurHashWidth, blurHashHeight } = req.body;
-      const tags = normalizeTags(req.body.tags);
-      console.log(blurHash)
-      console.log(blurHashWidth)
-      console.log(blurHashHeight)
-    // =========================[\EXTRACT DATA]=========================
-
-    console.log('> Fetching collection by ID')
-    const collection = await Collection.findById(id);
-    console.log('> Collection found')
-      
-      // HANDLE AVATAR UPDATE
-      if (avatar) {
-        console.log('> Handling Avatar')
-        let imageData = {}
-        await removeFromCloudinary(collection.image.publicId);
-        const results = await uploadToCloudinary(avatar, "mc-schematic-manager-images")
-        imageData = results
-        collection.image = imageData;
-        console.log(`> Updated collection image to url: ${imageData.url}`);
-      }
-
-      console.log('> Setting collection name & tags')
-      collection.name = name;
-      collection.tags = tags;
-      if (blurHash) {
-        collection.blur_hash = {
+  [body('name').notEmpty().withMessage('Name is required').escape()],
+  async (req, res) => {
+    let image;
+    let attempted = false;
+    let committed = false;
+    try {
+      const { collection, studio } = await editableCollection(
+        req,
+        req.params.id,
+        { fields: '_id image' },
+      );
+      const errors = validationResult(req);
+      if (!errors.isEmpty())
+        return res.status(400).json({ errors: errors.array() });
+      const tagIds = assignmentIds(req.body, { allowEmpty: true });
+      await validateTagIds(studio._id, tagIds);
+      const { avatar, name, blurHash, blurHashWidth, blurHashHeight } =
+        req.body;
+      const changes = { name, tag_ids: tagIds };
+      if (blurHash)
+        changes.blur_hash = {
           hash: blurHash,
           width: blurHashWidth,
-          height: blurHashHeight
+          height: blurHashHeight,
         };
+      if (avatar) {
+        image = await uploadToCloudinary(avatar, 'mc-schematic-manager-images');
+        changes.image = image;
       }
-
-      // User CollectionTags update
-      console.log('> Updating user')
-      let user;
-      if(req.user.role === 'studio_user'){
-        console.log('> User found, updating tags');
-        user = await User.findById(req.user.parent_user_id);
+      attempted = true;
+      const assignedTags = await tagTransaction(async (session) => {
+        await touchTagIds(studio._id, tagIds, session);
+        const tags = await validateTagIds(studio._id, tagIds, session);
+        const saved = await Collection.updateOne(
+          { _id: collection._id },
+          { $set: changes },
+          { runValidators: true, session },
+        );
+        if (!saved.matchedCount) throw tagError(404, 'Collection not found.');
+        return tags;
+      });
+      committed = true;
+      let cleanupWarning = false;
+      if (
+        image &&
+        collection.image?.publicId &&
+        collection.image.publicId !== image.publicId
+      ) {
+        try {
+          await removeFromCloudinary(collection.image.publicId);
+        } catch {
+          cleanupWarning = true;
+          console.error('Collection saved; old image cleanup failed.');
+        }
       }
-      if(req.user.role === 'owner'){
-        console.log('> User found, updating tags');
-        user = await User.findById(req.user._id);
+      const names = new Map(
+        assignedTags.map((tag) => [String(tag._id), tag.name]),
+      );
+      return res.status(200).json({
+        message: cleanupWarning
+          ? 'Collection saved; old image cleanup needs attention.'
+          : 'Collection updated successfully!',
+        tag_ids: tagIds.map(String),
+        tags: tagIds.map((id) => names.get(String(id))),
+        status: 200,
+      });
+    } catch (error) {
+      if (attempted && !error.definiteAbort && !committed) {
+        console.error('Collection update outcome needs inspection.', {
+          collectionId: req.params.id,
+          imagePublicId: image?.publicId,
+          error: error.name,
+        });
       }
-      if(!user){
-        console.log('Error: No user found.');
-        return res.status(404).json({ message: 'User id not found.', status: 404 });
+      if (
+        !committed &&
+        (!attempted || error.definiteAbort) &&
+        image?.publicId
+      ) {
+        try {
+          await removeFromCloudinary(image.publicId);
+        } catch {
+          console.error('Unused collection image needs cleanup.');
+        }
       }
-        // const newTags = tags.filter(tag => !user.collection_tags.includes(tag));
-        // if(newTags.length > 0){
-        //   console.log('> Adding new tags')
-        //   newTags.forEach(tag => {
-        //     console.log('> Pushing tag..', tag);
-        //     user.collection_tags.push(tag);
-        //   });
-        // }
-      user.collection_tags = tags;
-
-      console.log('> Saving user & collection')
-      user.save();
-      collection.save();
-      res.status(200).json({ message: 'Collection updated successfuly!', status: 200 });
-    } catch(err){
-      console.log(err)
-      res.status(500).json({ message: 'Error while updating the profile', status: 500 });
+      return tagFailure(
+        res,
+        error,
+        'Could not update collection. Refresh the library before retrying.',
+      );
     }
-  }
-)
+  },
+);
 
 module.exports = router;

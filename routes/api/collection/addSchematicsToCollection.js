@@ -1,85 +1,36 @@
-const express = require("express");
-const mongoose = require("mongoose");
-const User = require("../../../models/user");
-const Collection = require("../../../models/collection");
+const express = require('express');
+const Schematic = require('../../../models/schematic');
+const Collection = require('../../../models/collection');
+const { membershipDelta, editableCollection, membershipFailure, membershipError } = require('../../../utils/collectionMembership');
 
 const router = express.Router();
 
-router.post("/:id", async (req, res) => {
+router.post('/:id', async (req, res) => {
   try {
-    const sessionId = req.headers["authorization"];
-    const { id: collectionId } = req.params;
-    const { schematicIds } = req.body;
-
-    if (!mongoose.Types.ObjectId.isValid(collectionId)) {
-      return res.status(400).json({ message: "Invalid collection id." });
+    const { added, removed } = membershipDelta(req.body);
+    const { collection, studio } = await editableCollection(req, req.params.id);
+    if (added.length) {
+      const available = await Schematic.find({ studio_id: studio._id, _id: { $in: added } }).select('_id').lean();
+      const availableIds = new Set(available.map(item => String(item._id)));
+      const invalidAddedSchematicIds = added.map(String).filter(id => !availableIds.has(id));
+      if (invalidAddedSchematicIds.length) {
+        throw membershipError(409, 'Some selected schematics are no longer available. Other changes have been kept; review and save again.', {
+          code: 'COLLECTION_ADDITIONS_UNAVAILABLE', invalidAddedSchematicIds,
+        });
+      }
     }
-
-    if (!Array.isArray(schematicIds)) {
-      return res
-        .status(400)
-        .json({ message: "schematicIds must be an array." });
+    if (added.length || removed.length) {
+      // Both sets operate on the array at commit time in one document write.
+      // IDs are explicitly BSON values because Mongoose does not cast pipelines.
+      const result = await Collection.updateOne({ _id: collection._id }, [{ $set: {
+        schematics: { $setUnion: [{ $setDifference: [{ $ifNull: ['$schematics', []] }, removed] }, added] },
+        last_updated: '$$NOW',
+      } }]);
+      if (!result.matchedCount) throw membershipError(404, 'Collection not found.');
     }
-
-    // Auth user
-    let user;
-    if (req.user?.role === "studio_user") {
-      user = await User.findOne({ _id: req.user.parent_user_id }).select(
-        "collections",
-      );
-    } else {
-      user = await User.findOne({ session_id: sessionId }).select(
-        "collections",
-      );
-    }
-
-    if (!user) {
-      return res.status(401).json({ message: "User not found." });
-    }
-
-    // Ownership guard
-    const ownsCollection = (user.collections || []).some(
-      (cid) => String(cid) === String(collectionId),
-    );
-    if (!ownsCollection) {
-      return res.status(403).json({ message: "Collection not owned by user." });
-    }
-
-    // Normalize + dedupe + validate ObjectIds
-    const normalizedIds = Array.from(
-      new Set(
-        schematicIds
-          .map((id) => String(id))
-          .filter((id) => mongoose.Types.ObjectId.isValid(id)),
-      ),
-    );
-
-    const updated = await Collection.findOneAndUpdate(
-      { _id: collectionId },
-      {
-        $set: {
-          schematics: normalizedIds, // full replacement
-          last_updated: new Date(),
-        },
-      },
-      { new: true },
-    )
-      .select("-file -created_at")
-      .lean();
-
-    if (!updated) {
-      return res.status(404).json({ message: "Collection not found." });
-    }
-
-    return res.status(200).json({
-      message: "Collection schematics updated successfully.",
-      collection: updated,
-    });
-  } catch (err) {
-    console.log(err);
-    return res.status(500).json({
-      message: "Error while updating collection schematics.",
-    });
+    return res.status(200).json({ message: 'Collection membership saved.', collection_id: collection._id });
+  } catch (error) {
+    return membershipFailure(res, error);
   }
 });
 

@@ -1,14 +1,14 @@
 const express = require('express');
-const multer = require('multer');
+const { schematicUpload, uploadValidation, schematicHandler } = require('../middleware/schematicUpload');
 const { body, check, validationResult } = require('express-validator');
 const schematicsController = require('../controllers/schematics/schematicsController');
 
 const router = express.Router();
-const upload = multer();
 
 function handleValidationErrors(req, res, next) {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
+    req.finishSchematicOperation?.();
     return res.status(400).json({ errors: errors.array() });
   }
 
@@ -17,35 +17,29 @@ function handleValidationErrors(req, res, next) {
 
 router.post(
   '/upload-fawe',
-  upload.single('schematicFile'),
-  schematicsController.uploadFawe,
+  schematicUpload,
+  schematicHandler(schematicsController.uploadFawe),
 );
 
 router.post(
   '/upload',
-  upload.single('schematicFile'),
-  [
-    body('tags').notEmpty().withMessage('Tags are required!'),
-    body('schematicName').notEmpty().withMessage('Schematic name is required!').escape(),
-    body('image').notEmpty().withMessage('Image is required!'),
-  ],
-  handleValidationErrors,
-  schematicsController.uploadSchematic,
+  schematicUpload,
+  uploadValidation,
+  schematicHandler(schematicsController.uploadSchematic),
 );
 
 router.patch(
   '/:id',
-  upload.single('schematicFile'),
+  schematicUpload,
   [
     check('id').notEmpty().withMessage('ID parameter must not be empty!').escape(),
-    body('tags').notEmpty().withMessage('Tags are required'),
     body('schematicName').notEmpty().withMessage('Schematic name is required').escape(),
     body('blurHash').optional().escape(),
     body('blurHashWidth').optional().escape(),
     body('blurHashHeight').optional().escape(),
   ],
   handleValidationErrors,
-  schematicsController.updateSchematic,
+  schematicHandler(schematicsController.updateSchematic),
 );
 
 router.get(

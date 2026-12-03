@@ -1,8 +1,10 @@
 const express = require("express");
-const User = require("../../../models/user");
-const StudioUser = require("../../../models/studioUser");
+const { collectionSummary, readableCollectionIds } = require("../../../utils/collectionSummary");
+const { objectId } = require("../../../utils/collectionMembership");
 const Collection = require("../../../models/collection");
 const Schematic = require("../../../models/schematic");
+const { resolveStudioContext } = require('../../../controllers/schematics/methods/shared');
+const { resolveAssetTags, tagSearchCondition, tagError } = require('../../../utils/studioTags');
 const router = express.Router();
 
 const DEFAULT_PAGE_SIZE = 100;
@@ -18,7 +20,14 @@ router.get("/:id", async (req, res) => {
     );
     const search = req.query.search?.trim() || "";
 
-    const collection = await Collection.findOne({ _id: id })
+    const collectionId = objectId(id);
+    const collectionIds = await readableCollectionIds(req);
+    const { studio } = await resolveStudioContext(req);
+    if (!studio) throw tagError(404, 'Studio not found.');
+    if (!collectionIds.some(ownedId => ownedId.equals(collectionId))) {
+      return res.status(403).json({ message: "Collection not owned by this studio." });
+    }
+    const collection = await Collection.findOne({ _id: collectionId })
       .select("-file -created_at -last_updated")
       .lean();
 
@@ -28,32 +37,34 @@ router.get("/:id", async (req, res) => {
         .json({ message: `Collection with ID: ${id} not found.` });
     }
 
-    const schematicFilter = { _id: { $in: collection.schematics } };
+    collection.schematics = collection.schematics || [];
+    const schematicFilter = { _id: { $in: collection.schematics }, studio_id: studio._id };
     if (search) {
-      schematicFilter.$or = [
-        { name: { $regex: search, $options: "i" } },
-        { tags: { $elemMatch: { $regex: search, $options: "i" } } },
-      ];
+      Object.assign(schematicFilter, await tagSearchCondition(studio._id, search));
     }
 
     const [totalCount, schematics] = await Promise.all([
       Schematic.countDocuments(schematicFilter),
       Schematic.find(schematicFilter)
         .select("-file -created_at -last_updated")
+        .sort({ _id: 1 })
         .skip((page - 1) * pageSize)
         .limit(pageSize)
         .lean(),
     ]);
 
     res.status(200).json({
-      collection: { ...collection, schematics },
+      collection: {
+        ...(await resolveAssetTags([collectionSummary(collection)], studio._id))[0],
+        schematics: await resolveAssetTags(schematics, studio._id),
+      },
       totalCount,
       page,
       pageSize,
     });
   } catch (err) {
-    console.log(err);
-    res.status(500).json({ message: "Error while fetching collection" });
+    if (!err.status) console.log(err);
+    res.status(err.status || 500).json({ message: err.status ? err.message : "Error while fetching collection" });
   }
 });
 

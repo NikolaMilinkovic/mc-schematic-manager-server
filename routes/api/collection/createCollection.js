@@ -1,97 +1,105 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const multer = require('multer');
+const User = require('../../../models/user');
+const Collection = require('../../../models/collection');
+const { parentId, hierarchySnapshot, validatePlacement } = require('../../../utils/collectionHierarchy');
+const {
+  uploadToCloudinary,
+  removeFromCloudinary,
+} = require('../../../services/cloudinary');
+const { collectionSummary } = require('../../../utils/collectionSummary');
+const {
+  resolveStudioContext,
+} = require('../../../controllers/schematics/methods/shared');
+const {
+  assignmentIds,
+  validateTagIds,
+  touchTagIds,
+  tagTransaction,
+  tagError,
+  tagFailure,
+} = require('../../../utils/studioTags');
 const router = express.Router();
-const User = require('../../../models/user')
-const Collection = require('../../../models/collection')
-const { uploadToCloudinary } = require('../../../services/cloudinary');
-const path = require('path');
-const { normalizeTags } = require('../../../utils/tags');
-// const path = require('path');
-// const fs = require('fs');
-// const puppeteer = require('puppeteer');
-// const router = express.Router();
-// const Schematic = require('../../models/schematic');
-// require('dotenv').config();
-// const { getFAWEString } = require('../../FAWE_string');
-// const { body, validationResult } = require('express-validator');
-// const User = require('../../models/user');
-
 const upload = multer();
-router.post('/', 
-  upload.single('avatar'),
-  [
-    // body('tags').notEmpty().withMessage('Tags are required!'),
-    // body('schematicName').notEmpty().withMessage('Schematic name is required!').escape()
-  ],
-  async (req, res) => {
-    try{
-      const currentUser = req.user;
-      const avatar = req.body.avatar
-      const collectionName = req.body.collection_name;
-      const collectionTags = req.body.collection_tags;
-  
-      // Handle different users
-      let user;
-      if(currentUser.role === 'owner'){
-        console.log('> User is OWNER')
-        user = await User.findOne({ _id: currentUser._id });
-      } 
-      if(currentUser.role === 'studio_user'){
-        console.log('> User is STUDIO_USER')
-        user = await User.findOne({ _id: currentUser.parent_user_id });
-      }
 
-      // Add tags into Tags Arr
-      const tagArr = normalizeTags(collectionTags);
-      const newTags = tagArr.filter(tag => !user.collection_tags.includes(tag));
-      if(newTags.length > 0){
-        newTags.forEach(tag => {
-          user.collection_tags.push(tag);
+router.post('/', upload.single('avatar'), async (req, res) => {
+  let image;
+  let attempted = false;
+  let committed = false;
+  const collectionId = new mongoose.Types.ObjectId();
+  try {
+    if (!req.user?.permissions?.collection?.add_collection)
+      throw tagError(
+        req.user ? 403 : 401,
+        'You do not have permission to create collections.',
+      );
+    const { ownerUser, studio } = await resolveStudioContext(req);
+    if (!ownerUser || !studio) throw tagError(404, 'Studio not found.');
+    const name =
+      typeof req.body.collection_name === 'string'
+        ? req.body.collection_name.trim()
+        : '';
+    if (!name) throw tagError(400, 'Collection name is required.');
+    const parent = Object.hasOwn(req.body, 'parent_id') ? parentId(req.body.parent_id === '' ? null : req.body.parent_id) : null;
+    if (!req.body.avatar) throw tagError(400, 'Collection image is required.');
+    const tagIds = assignmentIds(req.body, { allowEmpty: true });
+    await validateTagIds(studio._id, tagIds);
+    image = await uploadToCloudinary(
+      req.body.avatar,
+      'mc-schematic-manager-images',
+    );
+    attempted = true;
+    const collection = await tagTransaction(async (session) => {
+      const nodes = await hierarchySnapshot(ownerUser._id, session, { lock: true });
+      validatePlacement(nodes, collectionId, parent);
+      await touchTagIds(studio._id, tagIds, session);
+      const tags = await validateTagIds(studio._id, tagIds, session);
+      const [created] = await Collection.create(
+        [{ _id: collectionId, name, parent_id: parent, tag_ids: tagIds, schematics: [], image }],
+        { session },
+      );
+      const linked = await User.updateOne(
+        { _id: ownerUser._id },
+        { $addToSet: { collections: collectionId } },
+        { session },
+      );
+      if (!linked.matchedCount)
+        throw tagError(404, 'Studio owner no longer exists.');
+      const names = new Map(tags.map((tag) => [String(tag._id), tag.name]));
+      return {
+        ...collectionSummary(created.toObject({ minimize: false })),
+        tag_ids: tagIds.map(String),
+        tags: tagIds.map((id) => names.get(String(id))),
+      };
+    });
+    committed = true;
+    return res
+      .status(201)
+      .json({ message: 'New collection created successfully!', collection });
+  } catch (error) {
+    if (attempted && !error.definiteAbort && !committed) {
+      console.error('Collection save outcome needs inspection.', {
+        collectionId,
+        imagePublicId: image?.publicId,
+        error: error.name,
+      });
+    }
+    if (!committed && (!attempted || error.definiteAbort) && image?.publicId) {
+      try {
+        await removeFromCloudinary(image.publicId);
+      } catch {
+        console.error('Unused collection image needs cleanup.', {
+          collectionId,
         });
       }
-      console.log('> Added New Tags')
-      // HANDLE AVATAR UPDATE
-
-      let imageData = {}
-      if (avatar) {
-        console.log('> Avatar found, uploading to cloudinary...')
-        const results = await uploadToCloudinary(avatar, "mc-schematic-manager-images")
-        
-        console.log('> Logging cloudinary results')
-        console.log(results)
-        imageData = results
-        console.log(imageData)
-        console.log('> Finished logging imageData')
-      } else {
-        res.status(404).json({ message: 'Error: Collection image not found!' });
-      }
-
-      const newCollection = new Collection({
-        name: collectionName,
-        tags: tagArr,
-        schematics: [],
-        image: imageData
-      });
-      const collection = await newCollection.save();
-      console.log('> Added new collection')
-
-      if(!user){
-        console.log('> ERROR - USER NOT FOUND!')
-      }
-
-      // Add the new collection _id to user.collections
-      user.collections.push(collection._id);
-
-      // Save the user object to persist changes
-      await user.save();
-      console.log('> Updated the user')
-
-      res.status(201).json({ message: 'New collection created successfully!', collection });
-    } catch (error) {
-      // console.log(error);
-      res.status(500).send('Error while creating a new collection: ' + error.message);
     }
+    return tagFailure(
+      res,
+      error,
+      'Could not create collection. Refresh the library before retrying.',
+    );
   }
-);
+});
 
 module.exports = router;

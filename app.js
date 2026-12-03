@@ -23,6 +23,7 @@ const allowedOrigins = [
   "https://mc-schematic-manager.vercel.app",
   "https://mc-schematic-manager-rework.vercel.app",
   "http://localhost:5173",
+  "http://localhost:5174",
 ];
 
 const corsOptions = {
@@ -55,6 +56,8 @@ dns.setServers(["1.1.1.1", "8.8.8.8"]);
 async function connectDB() {
   try {
     await mongoose.connect(conn_string);
+    await require('./utils/schematicHash').assertHashReady(mongoose.connection.db);
+    await require('./utils/studioTags').assertTagsReady(mongoose.connection.db);
     console.log("> Connected to DB");
   } catch (err) {
     console.error("mongo connection error", err);
@@ -62,7 +65,7 @@ async function connectDB() {
   }
 }
 
-connectDB();
+app.locals.databaseReady = connectDB();
 
 // ===============[ \MongoDB connection ]=============== //
 
@@ -118,6 +121,9 @@ app.use("/auth", authRouter);
 
 // ===== PROTECTED ROUTES =====
 app.use(authenticateUser);
+
+app.use('/tags', require('./routers/tags_router'));
+app.use('/collections', require('./routers/collections_router'));
 
 const schematicsRouter = require("./routers/schematics_router");
 app.use("/schematics", schematicsRouter);

@@ -1,33 +1,20 @@
 const express = require('express');
-const { removeFromCloudinary } = require('../../../services/cloudinary');
-const router = express.Router();
-const { ObjectId } = require('mongodb');
-const Collection = require('../../../models/collection');
-const User = require('../../../models/user');
-
 const multer = require('multer');
-const upload = multer();
+const Collection = require('../../../models/collection');
+const { editableCollection, membershipFailure, membershipError, objectId } = require('../../../utils/collectionMembership');
 
-
-router.post('/:id',
-  upload.none(),
-  async(req, res) => {
-    try{
-      const id = req.params.id
-      const { collectionId } = req.body;
-      // const sessionId = req.headers['authorization'];
-      let result = await Collection.findOneAndUpdate(
-        { _id: collectionId },
-        { $pull: { schematics: id } },
-        { new: true }
-      )
-
-      res.status(200).json({ message: 'Schematic removed from collection successfuly!', status: 200 });
-    } catch(err){
-      console.log(err)
-      res.status(500).json({ message: 'Error while removing the schematic from collection', status: 500 });
-    }
+const router = express.Router();
+router.post('/:id', multer().none(), async (req, res) => {
+  try {
+    const schematicId = objectId(req.params.id);
+    const { collection } = await editableCollection(req, req.body?.collectionId);
+    const result = await Collection.updateOne({ _id: collection._id }, {
+      $pull: { schematics: schematicId }, $set: { last_updated: new Date() },
+    });
+    if (!result.matchedCount) throw membershipError(404, 'Collection not found.');
+    return res.status(200).json({ message: 'Schematic removed from collection successfully.', status: 200 });
+  } catch (error) {
+    return membershipFailure(res, error);
   }
-)
-
+});
 module.exports = router;

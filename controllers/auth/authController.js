@@ -4,6 +4,7 @@ const bcrypt = require('bcryptjs');
 const sendEmail = require('../../utils/email');
 const generateToken = require('../../utils/generateToken');
 const authModule = require('../../authModule');
+const { tagTransaction, seedStudioTags } = require('../../utils/studioTags');
 
 /**
  * Register a new user (strong user - owner)
@@ -46,20 +47,21 @@ const register = async (req, res) => {
         session_id: 'test_session_id',
       });
 
-      await newUser.save();
-
       try {
-        const studio = new Studio({
-          name: studioName,
-          owner_user_id: newUser._id,
-          members: [newUser._id],
+        await tagTransaction(async session => {
+          await User.create([newUser.toObject()], { session });
+          const [studio] = await Studio.create([{
+            name: studioName,
+            owner_user_id: newUser._id,
+            members: [newUser._id],
+          }], { session });
+          await seedStudioTags(studio._id, session);
         });
-
-        await studio.save();
       } catch (studioError) {
-        await User.findByIdAndDelete(newUser._id);
-        console.error('Error creating studio during registration:', studioError);
-        return res.status(500).json({ message: 'Registration failed while creating studio.' });
+        console.error('Error creating studio during registration:', studioError.name);
+        return res.status(500).json({ message: studioError.commitUncertain
+          ? 'Registration outcome is uncertain. Try logging in before registering again.'
+          : 'Registration failed while creating studio.' });
       }
 
       return res.status(200).json({

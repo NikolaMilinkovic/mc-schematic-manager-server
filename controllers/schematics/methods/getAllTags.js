@@ -1,5 +1,5 @@
-const { normalizeTags } = require('../../../utils/tags');
-const { Schematic, resolveStudioContext } = require('./shared');
+const { Tag } = require('../../../utils/studioTags');
+const { resolveStudioContext } = require('./shared');
 
 async function getAllTags(req, res) {
   try {
@@ -8,8 +8,8 @@ async function getAllTags(req, res) {
       return res.status(200).json([{ tags: [] }]);
     }
 
-    const distinctTags = await Schematic.distinct('tags', { studio_id: studio._id });
-    const tags = normalizeTags(distinctTags).sort((a, b) => a.localeCompare(b));
+    const vocabulary = await Tag.find({ studio_id: studio._id }).select('name').sort({ name: 1 }).lean();
+    const tags = vocabulary.map(tag => tag.name);
     return res.status(200).json([{ tags }]);
   } catch (err) {
     return res.status(500).send('Error while fetching schematics');
