@@ -1,6 +1,7 @@
 const User = require('../models/user');
 const Collection = require('../models/collection');
 const { objectId, membershipError } = require('./collectionMembership');
+const { lockLibrary } = require('./libraryGuard');
 
 const MAX_COLLECTION_DEPTH = 64;
 
@@ -46,7 +47,7 @@ async function hierarchySnapshot(ownerId, session, { lock = false } = {}) {
   // Every structural writer touches this document before reading the graph.
   // Concurrent transactions therefore retry with the winning graph/ownership.
   const owner = lock
-    ? await User.findOneAndUpdate({ _id: ownerId }, { $inc: { collection_tree_revision: 1 } }, { new: true, session }).select('collections').lean()
+    ? await lockLibrary(ownerId, session)
     : await User.findById(ownerId).select('collections').session(session).lean();
   if (!owner) throw membershipError(404, 'Studio owner not found.');
   const nodes = await Collection.find({ _id: { $in: owner.collections || [] } })

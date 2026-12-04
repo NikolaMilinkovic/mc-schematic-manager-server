@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { lockLibrary } = require('../../../utils/libraryGuard');
 const { getFAWEString } = require('../../../FAWE_string');
 const { assignmentIds, validateTagIds, touchTagIds, tagTransaction, tagError } = require('../../../utils/studioTags');
 const { uploadBase64ImageToS3 } = require('../../../utils/S3');
@@ -47,6 +48,7 @@ async function updateSchematic(req, res) {
     }
     writeAttempted = true;
     const assignedTags = await tagTransaction(async session => {
+      await lockLibrary(ownerUser._id, session);
       await touchTagIds(studio._id, tagIds, session);
       const tags = await validateTagIds(studio._id, tagIds, session);
       const result = await Schematic.updateOne(
@@ -57,7 +59,7 @@ async function updateSchematic(req, res) {
       return tags;
     });
     committed = true;
-    const warnings = await linkCollections(id, added, removed);
+    const warnings = await linkCollections(id, added, removed, { ownerUser, studio });
     if (imageData && schematic.image?.key !== imageData.key) await cleanupImage(schematic.image?.key);
     const names = new Map(assignedTags.map(tag => [String(tag._id), tag.name]));
     return res.status(200).json({ message: 'Schematic updated successfully.', schematic_id: id,

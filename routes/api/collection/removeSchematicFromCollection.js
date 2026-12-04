@@ -1,20 +1,23 @@
 const express = require('express');
 const multer = require('multer');
-const Collection = require('../../../models/collection');
-const { editableCollection, membershipFailure, membershipError, objectId } = require('../../../utils/collectionMembership');
-
+const { objectId } = require('../../../utils/collectionMembership');
+const {
+  updateMembership,
+  committed,
+  bulkFailure,
+} = require('../../../utils/schematicBulk');
 const router = express.Router();
 router.post('/:id', multer().none(), async (req, res) => {
+  let ids = [];
   try {
-    const schematicId = objectId(req.params.id);
-    const { collection } = await editableCollection(req, req.body?.collectionId);
-    const result = await Collection.updateOne({ _id: collection._id }, {
-      $pull: { schematics: schematicId }, $set: { last_updated: new Date() },
+    ids = [objectId(req.params.id)];
+    await updateMembership(req, req.body?.collectionId, [], ids);
+    return res.json({
+      ...committed(ids, 'Schematic removed from collection.'),
+      status: 200,
     });
-    if (!result.matchedCount) throw membershipError(404, 'Collection not found.');
-    return res.status(200).json({ message: 'Schematic removed from collection successfully.', status: 200 });
   } catch (error) {
-    return membershipFailure(res, error);
+    return bulkFailure(res, error, ids);
   }
 });
 module.exports = router;

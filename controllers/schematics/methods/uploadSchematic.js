@@ -1,10 +1,11 @@
 const mongoose = require('mongoose');
+const { lockLibrary } = require('../../../utils/libraryGuard');
 const { getFAWEString } = require('../../../FAWE_string');
 const { assignmentIds, validateTagIds, touchTagIds, tagTransaction } = require('../../../utils/studioTags');
 const { uploadBase64ImageToS3 } = require('../../../utils/S3');
 const { contentHash, isHashDuplicate } = require('../../../utils/schematicHash');
 const {
-  parseCollectionIds, assertOwnedCollections, linkCollections, retryLink,
+  parseCollectionIds, assertOwnedCollections, linkCollections,
   cleanupImage, duplicateResponse,
 } = require('../../../utils/schematicWrites');
 const { Schematic, User, resolveStudioContext } = require('./shared');
@@ -44,19 +45,16 @@ async function uploadSchematic(req, res) {
     };
     writeAttempted = true;
     const assignedTags = await tagTransaction(async session => {
+      await lockLibrary(ownerUser._id, session);
       await touchTagIds(studio._id, tagIds, session);
       const tags = await validateTagIds(studio._id, tagIds, session);
       await Schematic.create([values], { session });
+      await User.updateOne({ _id: ownerUser._id }, { $addToSet: { schematics: schematicId } }, { session });
       return tags;
     });
     committed = true;
 
-    const warnings = [];
-    await retryLink(async () => {
-      const result = await User.updateOne({ _id: ownerUser._id }, { $addToSet: { schematics: schematicId } });
-      if (!result.matchedCount) throw new Error('Studio owner no longer exists.');
-    }, 'Studio owner', warnings);
-    warnings.push(...await linkCollections(schematicId, collectionIds));
+    const warnings = await linkCollections(schematicId, collectionIds, [], { ownerUser, studio });
     const names = new Map(assignedTags.map(tag => [String(tag._id), tag.name]));
     return res.status(201).json({ message: 'Schematic uploaded successfully.', schematic_id: schematicId,
       description, tag_ids: tagIds.map(String), tags: tagIds.map(id => names.get(String(id))), warnings });

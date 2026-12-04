@@ -4,6 +4,7 @@ const { body, check, validationResult } = require('express-validator');
 const schematicsController = require('../controllers/schematics/schematicsController');
 
 const router = express.Router();
+router.use(require('./schematic_bulk_router'));
 
 function handleValidationErrors(req, res, next) {
   const errors = validationResult(req);

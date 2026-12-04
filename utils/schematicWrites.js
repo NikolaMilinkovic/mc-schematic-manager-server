@@ -1,6 +1,9 @@
 const mongoose = require('mongoose');
 const Collection = require('../models/collection');
 const { deleteFromS3 } = require('./S3');
+const Schematic = require('../models/schematic');
+const { tagTransaction } = require('./studioTags');
+const { lockLibrary } = require('./libraryGuard');
 
 function parseCollectionIds(raw) {
   let values = raw;
@@ -27,13 +30,20 @@ function assertOwnedCollections(owner, ...lists) {
   }
 }
 
-async function linkCollections(id, added, removed = []) {
+async function linkCollections(id, added, removed = [], context) {
   const warnings = [];
   for (const [ids, operator] of [[removed, '$pull'], [added, '$addToSet']]) {
     for (const collectionId of ids) {
       await retryLink(async () => {
-        const result = await Collection.updateOne({ _id: collectionId }, { [operator]: { schematics: id } });
-        if (!result.matchedCount) throw new Error('Collection no longer exists.');
+        await tagTransaction(async session => {
+          const owner = await lockLibrary(context.ownerUser._id, session);
+          assertOwnedCollections(owner, [collectionId]);
+          if (operator === '$addToSet' && !await Schematic.exists({ _id: id, studio_id: context.studio._id }).session(session)) {
+            throw new Error('Schematic no longer exists.');
+          }
+          const result = await Collection.updateOne({ _id: collectionId }, { [operator]: { schematics: id }, $set: { last_updated: new Date() } }, { session });
+          if (!result.matchedCount) throw new Error('Collection no longer exists.');
+        });
       }, `Collection ${collectionId}`, warnings);
     }
   }
@@ -43,7 +53,7 @@ async function linkCollections(id, added, removed = []) {
 async function retryLink(operation, label, warnings) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try { await operation(); return; } catch (error) {
-      if (attempt === 1) {
+      if (attempt === 1 || error.commitUncertain) {
         console.error('Schematic membership update failed', { label, message: error.message });
         warnings.push(`${label}: link update failed.`);
       }

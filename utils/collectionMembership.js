@@ -35,7 +35,7 @@ function membershipDelta(body) {
   return { added, removed };
 }
 
-async function editableCollection(req, id, { context, includeMembers = false, permission = 'edit_collection', fields } = {}) {
+async function editableCollection(req, id, { context, includeMembers = false, permission = 'edit_collection', fields, session } = {}) {
   const collectionId = objectId(id);
   if (!req.user) throw membershipError(401, 'Authentication required.');
   if (!req.user.permissions?.collection?.[permission]) {
@@ -47,7 +47,7 @@ async function editableCollection(req, id, { context, includeMembers = false, pe
   if (!(ownerUser.collections || []).some(ownedId => String(ownedId) === String(collectionId))) {
     throw membershipError(403, 'Collection not owned by this studio.');
   }
-  const collection = await Collection.findById(collectionId).select(fields || (includeMembers ? '_id schematics' : '_id')).lean();
+  const collection = await Collection.findById(collectionId).select(fields || (includeMembers ? '_id schematics' : '_id')).session(session ?? null).lean();
   if (!collection) throw membershipError(404, 'Collection not found.');
   return { ...resolved, collection };
 }
