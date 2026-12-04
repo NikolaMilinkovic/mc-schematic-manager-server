@@ -5,6 +5,8 @@ const CollectionSchema = new Schema ({
   name: { type: String, required: true },
   parent_id: { type: Schema.Types.ObjectId, ref: 'Collection', default: null },
   hierarchy_version: { type: Number, default: 0, min: 0 },
+  child_sort_mode: { type: String, enum: ['alphabetical', 'manual'], default: 'alphabetical' },
+  sort_order: { type: Number, min: 0, validate: Number.isSafeInteger },
   tags: [String],
   tag_ids: [{ type: Schema.Types.ObjectId, ref: 'Tag' }],
   created_at: { type: Date, required: true, default: Date.now() },

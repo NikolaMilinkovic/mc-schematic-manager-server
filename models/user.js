@@ -13,6 +13,8 @@ const UserSchema = new Schema ({
   schematics: [{ type: Schema.Types.ObjectId, ref: 'Schematic' }],
   collections: [{ type: Schema.Types.ObjectId, ref: 'Collection' }],
   collection_tree_revision: { type: Number, default: 0 },
+  collection_layout_revision: { type: Number, default: 0 },
+  root_collection_sort_mode: { type: String, enum: ['alphabetical', 'manual'], default: 'alphabetical' },
   collection_tags: [{ type: String }],
   avatar:{
     publicId:{

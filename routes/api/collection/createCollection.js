@@ -21,6 +21,7 @@ const {
   tagFailure,
 } = require('../../../utils/studioTags');
 const router = express.Router();
+const { newCollectionOrder, bumpLayout } = require('../../../utils/collectionOrdering');
 const upload = multer();
 
 router.post('/', upload.single('avatar'), async (req, res) => {
@@ -53,10 +54,11 @@ router.post('/', upload.single('avatar'), async (req, res) => {
     const collection = await tagTransaction(async (session) => {
       const nodes = await hierarchySnapshot(ownerUser._id, session, { lock: true });
       validatePlacement(nodes, collectionId, parent);
+      const order = await newCollectionOrder(ownerUser._id, nodes, parent, session);
       await touchTagIds(studio._id, tagIds, session);
       const tags = await validateTagIds(studio._id, tagIds, session);
       const [created] = await Collection.create(
-        [{ _id: collectionId, name, parent_id: parent, tag_ids: tagIds, schematics: [], image }],
+        [{ _id: collectionId, name, parent_id: parent, ...order, tag_ids: tagIds, schematics: [], image }],
         { session },
       );
       const linked = await User.updateOne(
@@ -66,6 +68,7 @@ router.post('/', upload.single('avatar'), async (req, res) => {
       );
       if (!linked.matchedCount)
         throw tagError(404, 'Studio owner no longer exists.');
+      await bumpLayout(ownerUser._id, session);
       const names = new Map(tags.map((tag) => [String(tag._id), tag.name]));
       return {
         ...collectionSummary(created.toObject({ minimize: false })),

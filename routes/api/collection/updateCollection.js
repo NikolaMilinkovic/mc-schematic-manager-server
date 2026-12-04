@@ -17,6 +17,8 @@ const {
 } = require('../../../utils/studioTags');
 const router = express.Router();
 const upload = multer();
+const { hierarchySnapshot, requireNode } = require('../../../utils/collectionHierarchy');
+const { bumpLayout } = require('../../../utils/collectionOrdering');
 
 router.post(
   '/:id',
@@ -27,7 +29,7 @@ router.post(
     let attempted = false;
     let committed = false;
     try {
-      const { collection, studio } = await editableCollection(
+      const { collection, studio, ownerUser } = await editableCollection(
         req,
         req.params.id,
         { fields: '_id image' },
@@ -52,6 +54,8 @@ router.post(
       }
       attempted = true;
       const assignedTags = await tagTransaction(async (session) => {
+        const nodes = await hierarchySnapshot(ownerUser._id, session, { lock: true });
+        const current = requireNode(nodes, collection._id);
         await touchTagIds(studio._id, tagIds, session);
         const tags = await validateTagIds(studio._id, tagIds, session);
         const saved = await Collection.updateOne(
@@ -60,6 +64,7 @@ router.post(
           { runValidators: true, session },
         );
         if (!saved.matchedCount) throw tagError(404, 'Collection not found.');
+        if (current.name !== name) await bumpLayout(ownerUser._id, session);
         return tags;
       });
       committed = true;

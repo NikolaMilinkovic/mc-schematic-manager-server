@@ -6,6 +6,7 @@ const { editableCollection, membershipError } = require('../../../utils/collecti
 const { tagTransaction } = require('../../../utils/studioTags');
 const { hierarchySnapshot, requireNode } = require('../../../utils/collectionHierarchy');
 const router = express.Router();
+const { bumpLayout } = require('../../../utils/collectionOrdering');
 
 router.post('/:id', async (req, res) => {
   try {
@@ -21,6 +22,7 @@ router.post('/:id', async (req, res) => {
       const removed = await Collection.findOneAndDelete({ _id: collection._id }, { session }).select('_id image').lean();
       if (!removed) throw membershipError(404, 'Collection not found.');
       await User.updateOne({ _id: ownerUser._id }, { $pull: { collections: collection._id } }, { session });
+      await bumpLayout(ownerUser._id, session);
       return removed;
     });
 

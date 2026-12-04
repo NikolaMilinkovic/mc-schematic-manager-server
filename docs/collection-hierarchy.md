@@ -10,6 +10,8 @@ Implemented: 2026-12-03. Phase 2 of the overhaul. See the [plan](plans/library-s
 - Self-parenting, ancestor cycles, foreign/missing parents, and more than 64 collection levels are rejected. Moving a collection carries its subtree because child parent IDs stay unchanged.
 - A collection with child collections cannot be deleted. Move or remove those children first. Deleting a leaf removes its collection record, owner reference, and cover image; schematic records and their other memberships remain.
 - Create/move/delete all increment `User.collection_tree_revision` inside a transaction before reading current ownership and the graph. This serializes structural changes across API instances and prevents snapshot write skew. The existing transaction helper requires replica-set/sharded MongoDB.
+- Every sibling group defaults to alphabetical sorting. Optional collection `child_sort_mode` and owner `root_collection_sort_mode` select alphabetical/manual behavior; `sort_order` stores manual positions. Explicit before/after placement changes only the destination group to manual. New/automatically moved collections sort alphabetically or append to manual groups; renames preserve manual positions.
+- `User.collection_layout_revision` changes atomically with create/delete/reparent/reorder/reset and metadata renames. Those writers acquire the existing owner guard first. Membership-only changes do not bump the layout revision. Missing ordering fields remain compatible with legacy records; no backfill is required.
 
 ## API
 
@@ -20,12 +22,16 @@ All routes use existing authentication. Permissions are `collection.add_collecti
 ```json
 {
   "studio_id": "0123456789abcdef01234567",
+  "ordering_version": 1,
+  "layout_version": 0,
+  "root_sort_mode": "alphabetical",
   "collections": [
     {
       "_id": "1123456789abcdef01234567",
       "name": "Forest",
       "parent_id": null,
-      "hierarchy_version": 0
+      "hierarchy_version": 0,
+      "child_sort_mode": "alphabetical"
     }
   ]
 }
@@ -45,6 +51,14 @@ Existing `POST /remove-collection/:id` returns `409 COLLECTION_HAS_CHILDREN` for
 
 On an uncertain write outcome, reload before retrying. A confirmed move/create remains successful if its follow-up tree read fails; the UI reports the refresh problem separately.
 
+### Ordering endpoints
+
+`PATCH /collections/:id/placement` requires `collection.edit_collection`, explicit `parent_id` (null for root), `layout_version` from the tree, and `placement`. Placement is `{ "type": "before", "collection_id": "<sibling ID>" }`, `{ "type": "end" }`, or `{ "type": "auto" }`. Before/end request manual positioning; auto follows the destination mode. Ownership, anchor group, cycles, and complete subtree depth are validated within the guarded transaction. A stale layout returns `409 COLLECTION_LAYOUT_CONFLICT` without applying changes. Same-parent auto requests are no-ops, preserving compatibility with the parent endpoint.
+
+`PATCH /collections/order` accepts explicit `parent_id`, `mode: "alphabetical"`, and `layout_version`. It resets only that complete child group, clears its ranks, and preserves other groups' modes. Metadata update endpoints cannot assign ordering or hierarchy fields directly.
+
+Update every API process and writer before enabling ordering. The frontend requires `ordering_version: 1` and retains known ordered data if an older API response omits the capability. This marker distinguishes API support from legacy records; it does not replace coordinated rollout. These optional fields require no migration or deployment-time application data rewrite.
+
 ## Frontend behavior
 
 - `/library`: explicit root; root collections and the full existing schematic browser.
@@ -55,7 +69,7 @@ On an uncertain write outcome, reload before retrying. A confirmed move/create r
 - Native links support browser back/forward. Parent navigation follows the actual parent; deletion returns to that parent.
 - Remembered location is scoped by authenticated actor and returned studio ID. Explicit root stores null. Missing/deleted/inaccessible saved IDs fall back to root with feedback. Failed tree reads preserve preferences and known data; refresh failures preserve editor drafts.
 - Account changes invalidate tree and asset reads/caches, including logout/login ABA. Older route cleanup cannot clear a newer collection's data. A stale route effect cannot override a newer browser URL.
-- Existing dark tokens, card/button/input/panel mixins, previews, uploads, membership picker, and confirmations are reused. Phone row actions wrap without clipping. No card redesign, drag/drop organization, or new theme was introduced.
+- Existing dark tokens, card/button/input/panel mixins, previews, uploads, membership picker, and confirmations are reused. Phone row actions wrap without clipping. Later sidebar extensions add context actions, direct schematic transfer, collection ordering, and Expand all / Collapse all; see the frontend [sidebar plan and verification](../../mc-schematic-manager-rework/docs/plans/library-sidebar-actions-and-ordering.md).
 
 ## Deployment and configured database
 

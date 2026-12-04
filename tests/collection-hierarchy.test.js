@@ -9,6 +9,7 @@ require.cache[cloudinary] = { id: cloudinary, filename: cloudinary, loaded: true
   removeFromCloudinary: async key => { removedImages.push(key); },
 } };
 const { validateHierarchy, validatePlacement, moveInput, MAX_COLLECTION_DEPTH } = require('../utils/collectionHierarchy');
+const { orderedChildren, placementInput } = require('../utils/collectionOrdering');
 const uri = process.env.HIERARCHY_TEST_DB;
 const integration = uri ? test : test.skip;
 const id = () => new mongoose.Types.ObjectId();
@@ -25,6 +26,15 @@ app.use((req, res, next) => {
 app.use('/collections', require('../routers/collections_router'));
 app.use('/add-new-collection', require('../routes/api/collection/createCollection'));
 app.use('/remove-collection', require('../routes/api/collection/removeCollection'));
+app.use('/update-collection', require('../routes/api/collection/updateCollection'));
+
+test('ordering defaults to natural alphabetical order and manual ranks are explicit', () => {
+  const nodes = [{ _id: 'a', name: 'Tree 10', sort_order: 0 }, { _id: 'b', name: 'tree 2', sort_order: 1 }];
+  assert.deepEqual(orderedChildren(nodes, null).map(node => node._id), ['b', 'a']);
+  assert.deepEqual(orderedChildren(nodes, null, 'manual').map(node => node._id), ['a', 'b']);
+  for (const body of [{}, { parent_id: null, placement: { type: 'auto' } }, { parent_id: null, placement: { type: 'before', collection_id: 'bad' }, layout_version: 0 }, { parent_id: null, placement: { type: 'end', collection_id: 'a' }, layout_version: 0 }])
+    assert.throws(() => placementInput(body), { status: 400 });
+});
 
 test('legacy roots, missing parents, cycles and subtree depth are validated', () => {
   assert.doesNotThrow(() => validateHierarchy([{ _id: 'a' }, { _id: 'b', parent_id: null }]));
@@ -110,7 +120,10 @@ integration('tree reads all scoped metadata including legacy roots and read-only
     assert.equal(result.body.collections.find(node => node._id === String(rootId)).parent_id, null);
     assert.equal(result.body.collections.find(node => node._id === String(rootId)).hierarchy_version, 0);
     assert.ok(!JSON.stringify(result.body).includes('Foreign private name'));
-    for (const node of result.body.collections) assert.deepEqual(Object.keys(node).sort(), ['_id', 'name', 'parent_id', 'hierarchy_version'].sort());
+    assert.equal(result.body.ordering_version, 1);
+    assert.equal(result.body.root_sort_mode, 'alphabetical');
+    assert.equal(result.body.layout_version, 0);
+    for (const node of result.body.collections) assert.deepEqual(Object.keys(node).sort(), ['_id', 'name', 'parent_id', 'hierarchy_version', 'child_sort_mode'].sort());
   }
   assert.equal((await call('/collections/tree', { actor: 'none' })).status, 401);
 });
@@ -190,4 +203,92 @@ integration('concurrent child move/deletion never leaves a dangling parent', asy
   assert.equal(results.filter(result => result.status < 300).length, 1);
   const nodes = await db.collection('collections').find({ _id: { $in: (await db.collection('users').findOne({ _id: owner._id })).collections } }).toArray();
   assert.doesNotThrow(() => validateHierarchy(nodes));
+});
+
+const place = (node, parent, placement, layout_version, actor) => call(`/collections/${node}/placement`, {
+  method: 'PATCH', actor, body: { parent_id: parent, placement, layout_version },
+});
+const reset = (parent, layout_version) => call('/collections/order', { method: 'PATCH', body: { parent_id: parent, layout_version, mode: 'alphabetical' } });
+const rename = (node, name) => call(`/update-collection/${node}`, { method: 'POST', body: { name, tag_ids: [] } });
+const currentTree = async () => (await call('/collections/tree')).body;
+const roots = tree => orderedChildren(tree.collections, null, tree.root_sort_mode).map(node => node._id);
+
+integration('explicit reorder, same-parent compatibility, creation, rename and alphabetical reset preserve modes', async () => {
+  const reordered = await place(rootId, null, { type: 'before', collection_id: String(otherId) }, 0);
+  assert.equal(reordered.status, 200);
+  assert.equal(reordered.body.layout_version, 1);
+  assert.deepEqual(roots(await currentTree()), [String(rootId), String(otherId)]);
+  const unchanged = await move(rootId, null);
+  assert.equal(unchanged.body.changed, false);
+  assert.equal(unchanged.body.layout_version, 1);
+  const created = await create(null);
+  assert.equal(created.status, 201);
+  const newId = created.body.collection._id;
+  assert.deepEqual(roots(await currentTree()), [String(rootId), String(otherId), newId]);
+  assert.equal((await rename(rootId, 'Zoo')).status, 200);
+  assert.deepEqual(roots(await currentTree()), [String(rootId), String(otherId), newId]);
+  const beforeReset = await currentTree();
+  assert.equal((await reset(null, beforeReset.layout_version)).status, 200);
+  const alphabeticalTree = await currentTree();
+  assert.equal(alphabeticalTree.root_sort_mode, 'alphabetical');
+  assert.deepEqual(roots(alphabeticalTree), [newId, String(otherId), String(rootId)]);
+  assert.ok(alphabeticalTree.collections.filter(node => node.parent_id === null).every(node => node.sort_order === undefined));
+  assert.equal((await rename(rootId, 'Apple')).status, 200);
+  assert.deepEqual(roots(await currentTree()), [String(rootId), newId, String(otherId)]);
+});
+
+integration('ordering rejects stale layouts, invalid anchors, cycles and unauthorized writes', async () => {
+  assert.equal((await place(rootId, null, { type: 'end' }, 0, 'denied')).status, 403);
+  assert.equal((await place(rootId, null, { type: 'end' }, 0, 'none')).status, 401);
+  assert.equal((await place(foreignId, null, { type: 'end' }, 0)).status, 404);
+  assert.equal((await place(rootId, childId, { type: 'auto' }, 0)).body.code, 'COLLECTION_CYCLE');
+  assert.equal((await place(rootId, null, { type: 'before', collection_id: String(childId) }, 0)).status, 409);
+  assert.equal((await place(rootId, null, { type: 'before', collection_id: String(foreignId) }, 0)).status, 409);
+  assert.equal((await place(rootId, null, { type: 'before', collection_id: String(otherId) }, 0)).status, 200);
+  assert.equal((await place(childId, null, { type: 'auto' }, 0)).body.code, 'COLLECTION_LAYOUT_CONFLICT');
+  assert.equal((await reset(null, 0)).body.code, 'COLLECTION_LAYOUT_CONFLICT');
+  assert.equal((await currentTree()).layout_version, 1);
+  assert.equal(String((await getNode(childId)).parent_id), String(rootId));
+});
+
+integration('automatic reparent respects destination mode and never changes schematic membership', async () => {
+  assert.equal((await place(rootId, null, { type: 'before', collection_id: String(otherId) }, 0)).status, 200);
+  assert.equal((await place(childId, null, { type: 'auto' }, 1)).status, 200);
+  assert.deepEqual(roots(await currentTree()), [String(rootId), String(otherId), String(childId)]);
+  assert.equal((await place(childId, otherId, { type: 'auto' }, 2)).status, 200);
+  assert.equal((await getNode(childId)).sort_order, undefined);
+  assert.deepEqual((await getNode(childId)).schematics, [schematicId]);
+});
+
+integration('concurrent explicit placements allow only one stale-layout winner', async () => {
+  const responses = await Promise.all([
+    place(rootId, null, { type: 'before', collection_id: String(otherId) }, 0),
+    place(childId, null, { type: 'end' }, 0),
+  ]);
+  assert.deepEqual(responses.map(response => response.status).sort(), [200, 409]);
+  assert.equal((await currentTree()).layout_version, 1);
+});
+
+integration('rename and placement participate in the same atomic layout revision', async () => {
+  const [renamed, placed] = await Promise.all([
+    rename(rootId, 'Apple'),
+    place(childId, null, { type: 'end' }, 0),
+  ]);
+  assert.equal(renamed.status, 200);
+  assert.ok([200, 409].includes(placed.status));
+  assert.equal((await currentTree()).layout_version, placed.status === 200 ? 2 : 1);
+});
+
+integration('failed rank writes roll back the parent, node version, mode and layout revision', async () => {
+  const Collection = require('../models/collection');
+  const write = Collection.bulkWrite;
+  Collection.bulkWrite = async () => { throw new Error('Injected rank write failure'); };
+  try { assert.equal((await place(childId, null, { type: 'end' }, 0)).status, 500); }
+  finally { Collection.bulkWrite = write; }
+  const child = await getNode(childId);
+  assert.equal(String(child.parent_id), String(rootId));
+  assert.equal(child.hierarchy_version, 0);
+  const tree = await currentTree();
+  assert.equal(tree.layout_version, 0);
+  assert.equal(tree.root_sort_mode, 'alphabetical');
 });
