@@ -31,6 +31,7 @@ function orderedChildren(nodes, parent, sorting = 'alphabetical') {
     .filter((node) => sameId(node.parent_id, parent))
     .sort(
       (a, b) =>
+        Number(b.is_pinned === true) - Number(a.is_pinned === true) ||
         (sorting === 'manual'
           ? (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity)
           : 0) || alphabetical(a, b),
@@ -171,6 +172,10 @@ async function placeCollection(
       );
   }
   destination.splice(index, 0, node);
+  if (placement.type !== 'auto' && destination.some((value, i) =>
+    i > 0 && value.is_pinned === true && destination[i - 1].is_pinned !== true,
+  ))
+    throw membershipError(400, 'Pinned collections must stay above unpinned collections.');
   if (
     sameParent &&
     destination.every((value, i) => sameId(value._id, previous[i]?._id))
@@ -199,7 +204,7 @@ async function placeCollection(
     );
   await bumpLayout(ownerId, session);
   const collection = await Collection.findById(id)
-    .select('_id name parent_id hierarchy_version sort_order child_sort_mode')
+    .select('_id name parent_id hierarchy_version sort_order child_sort_mode is_pinned')
     .session(session)
     .lean();
   return { collection, layout_version: version + 1, changed: true };
@@ -227,6 +232,23 @@ async function resetOrder(ownerId, parent, expectedVersion, session) {
   return { layout_version: version + 1, changed: true };
 }
 
+async function setPinned(ownerId, id, pinned, expectedVersion, session) {
+  if (typeof pinned !== 'boolean')
+    throw membershipError(400, 'Choose whether to pin the collection.');
+  const { nodes, version } = await layoutSnapshot(ownerId, session, true);
+  requireVersion(expectedVersion, version);
+  const node = requireNode(nodes, id);
+  if ((node.is_pinned === true) === pinned)
+    return { layout_version: version, changed: false };
+  await Collection.updateOne(
+    { _id: id },
+    { $set: { is_pinned: pinned } },
+    { session },
+  );
+  await bumpLayout(ownerId, session);
+  return { layout_version: version + 1, changed: true };
+}
+
 // Called by creation after the existing hierarchy snapshot has acquired the guard.
 async function newCollectionOrder(ownerId, nodes, parent, session) {
   const owner = await layoutOwner(ownerId, session);
@@ -244,5 +266,6 @@ module.exports = {
   placementInput,
   placeCollection,
   resetOrder,
+  setPinned,
   newCollectionOrder,
 };

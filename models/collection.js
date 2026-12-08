@@ -7,6 +7,7 @@ const CollectionSchema = new Schema ({
   hierarchy_version: { type: Number, default: 0, min: 0 },
   child_sort_mode: { type: String, enum: ['alphabetical', 'manual'], default: 'alphabetical' },
   sort_order: { type: Number, min: 0, validate: Number.isSafeInteger },
+  is_pinned: { type: Boolean, default: false },
   tags: [String],
   tag_ids: [{ type: Schema.Types.ObjectId, ref: 'Tag' }],
   created_at: { type: Date, required: true, default: Date.now() },

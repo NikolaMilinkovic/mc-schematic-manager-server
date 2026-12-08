@@ -193,7 +193,7 @@ function publicTag(tag) {
   return { _id: tag._id, name: tag.name, version: tag.__v ?? 0 };
 }
 
-async function resolveAssetTags(assets, studioId) {
+async function resolveAssetTags(assets, studioId, session) {
   const ids = new Map();
   for (const asset of assets) {
     if (!Array.isArray(asset.tag_ids))
@@ -209,6 +209,7 @@ async function resolveAssetTags(assets, studioId) {
     _id: { $in: [...ids.values()] },
   })
     .select('_id name')
+    .session(session ?? null)
     .lean();
   const names = new Map(tags.map((tag) => [String(tag._id), tag.name]));
   return assets.map((asset) => {
@@ -227,12 +228,13 @@ function escapeTagSearch(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-async function tagSearchCondition(studioId, search) {
+async function tagSearchCondition(studioId, search, session) {
   const tags = await Tag.find({
     studio_id: studioId,
     name: { $regex: escapeTagSearch(search), $options: 'i' },
   })
     .select('_id')
+    .session(session ?? null)
     .lean();
   return {
     $or: [
@@ -242,7 +244,7 @@ async function tagSearchCondition(studioId, search) {
   };
 }
 
-async function tagFilterIds(studioId, query) {
+async function tagFilterIds(studioId, query, session) {
   if (query.tag_ids !== undefined && query.tags !== undefined)
     throw tagError(
       400,
@@ -267,6 +269,7 @@ async function tagFilterIds(studioId, query) {
       normalized_name: { $in: names },
     })
       .select('_id')
+      .session(session ?? null)
       .lean();
     return tags.map((tag) => tag._id);
   }

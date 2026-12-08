@@ -36,8 +36,8 @@ const {
 const { linkCollections } = require('../../utils/schematicWrites');
 (async () => {
   await mongoose.connect(uri, { autoIndex: false, autoCreate: false });
-  const owner = await User.findById(process.env.RACE_OWNER).lean();
-  const req = { user: owner };
+  const owner = await User.findById(process.env.RACE_OWNER);
+  const req = { user: owner, headers: { authorization: owner.session_id } };
   if (process.env.RACE_PHASE === 'before') {
     process.send({ type: 'paused' });
     await once(process, 'message');

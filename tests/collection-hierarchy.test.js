@@ -9,7 +9,7 @@ require.cache[cloudinary] = { id: cloudinary, filename: cloudinary, loaded: true
   removeFromCloudinary: async key => { removedImages.push(key); },
 } };
 const { validateHierarchy, validatePlacement, moveInput, MAX_COLLECTION_DEPTH } = require('../utils/collectionHierarchy');
-const { orderedChildren, placementInput } = require('../utils/collectionOrdering');
+const { orderedChildren, placementInput, placeCollection, setPinned } = require('../utils/collectionOrdering');
 const uri = process.env.HIERARCHY_TEST_DB;
 const integration = uri ? test : test.skip;
 const id = () => new mongoose.Types.ObjectId();
@@ -34,6 +34,65 @@ test('ordering defaults to natural alphabetical order and manual ranks are expli
   assert.deepEqual(orderedChildren(nodes, null, 'manual').map(node => node._id), ['a', 'b']);
   for (const body of [{}, { parent_id: null, placement: { type: 'auto' } }, { parent_id: null, placement: { type: 'before', collection_id: 'bad' }, layout_version: 0 }, { parent_id: null, placement: { type: 'end', collection_id: 'a' }, layout_version: 0 }])
     assert.throws(() => placementInput(body), { status: 400 });
+});
+
+test('multiple pins precede unpinned siblings under alphabetical and manual sorting', () => {
+  const nodes = [
+    { _id: 'a', name: 'Alpha', sort_order: 0 },
+    { _id: 'b', name: 'Zulu', sort_order: 1, is_pinned: true },
+    { _id: 'c', name: 'Beta', sort_order: 2, is_pinned: true },
+    { _id: 'd', name: 'Nested pin', parent_id: 'a', is_pinned: true },
+    { _id: 'e', name: 'A child', parent_id: 'a' },
+  ];
+  assert.deepEqual(orderedChildren(nodes, null).map(n => n._id), ['c', 'b', 'a']);
+  assert.deepEqual(orderedChildren(nodes, null, 'manual').map(n => n._id), ['b', 'c', 'a']);
+  assert.deepEqual(orderedChildren(nodes, 'a').map(n => n._id), ['d', 'e']);
+});
+
+test('pin writes validate versions and scope, preserve other fields and avoid no-op revision bumps', async t => {
+  const User = require('../models/user');
+  const Collection = require('../models/collection');
+  const ownerId = id();
+  const nodes = [{ _id: id(), name: 'Root', parent_id: null, sort_order: 3, schematics: ['preserved'] }];
+  const owner = { collections: nodes.map(n => n._id), collection_layout_revision: 0 };
+  const session = {};
+  const query = value => ({ select() { return this; }, session() { return this; }, lean: async () => value });
+  t.mock.method(User, 'findOneAndUpdate', () => query(owner));
+  t.mock.method(User, 'findById', () => query(owner));
+  t.mock.method(Collection, 'find', () => query(nodes));
+  const writes = [];
+  t.mock.method(Collection, 'updateOne', async (filter, update, options) => {
+    assert.equal(String(filter._id), String(nodes[0]._id));
+    assert.equal(options.session, session);
+    writes.push(update);
+    Object.assign(nodes[0], update.$set);
+  });
+  t.mock.method(User, 'updateOne', async (filter, update, options) => {
+    assert.equal(String(filter._id), String(ownerId));
+    assert.equal(options.session, session);
+    owner.collection_layout_revision += update.$inc.collection_layout_revision;
+  });
+  assert.deepEqual(await setPinned(ownerId, nodes[0]._id, true, 0, session), { layout_version: 1, changed: true });
+  assert.deepEqual(writes, [{ $set: { is_pinned: true } }]);
+  assert.deepEqual(await setPinned(ownerId, nodes[0]._id, true, 1, session), { layout_version: 1, changed: false });
+  assert.equal(writes.length, 1);
+  const unpinned = { _id: id(), name: 'Unpinned', parent_id: null };
+  nodes.push(unpinned);
+  owner.collections.push(unpinned._id);
+  await assert.rejects(placeCollection(ownerId, unpinned._id, {
+    parent: null, placement: { type: 'before', before: nodes[0]._id }, layoutVersion: 1,
+  }, session), { status: 400 });
+  await assert.rejects(placeCollection(ownerId, nodes[0]._id, {
+    parent: null, placement: { type: 'end' }, layoutVersion: 1,
+  }, session), { status: 400 });
+  await assert.rejects(setPinned(ownerId, nodes[0]._id, false, 0, session), { status: 409 });
+  await assert.rejects(setPinned(ownerId, id(), true, 1, session), { status: 404 });
+  for (const value of [undefined, null, 'true', 1])
+    await assert.rejects(setPinned(ownerId, nodes[0]._id, value, 1, session), { status: 400 });
+  await assert.rejects(setPinned(ownerId, nodes[0]._id, false, undefined, session), { status: 400 });
+  assert.deepEqual(await setPinned(ownerId, nodes[0]._id, false, 1, session), { layout_version: 2, changed: true });
+  assert.equal(nodes[0].sort_order, 3);
+  assert.deepEqual(nodes[0].schematics, ['preserved']);
 });
 
 test('legacy roots, missing parents, cycles and subtree depth are validated', () => {
@@ -123,9 +182,48 @@ integration('tree reads all scoped metadata including legacy roots and read-only
     assert.equal(result.body.ordering_version, 1);
     assert.equal(result.body.root_sort_mode, 'alphabetical');
     assert.equal(result.body.layout_version, 0);
-    for (const node of result.body.collections) assert.deepEqual(Object.keys(node).sort(), ['_id', 'name', 'parent_id', 'hierarchy_version', 'child_sort_mode'].sort());
+    for (const node of result.body.collections) assert.deepEqual(Object.keys(node).sort(), ['_id', 'name', 'parent_id', 'hierarchy_version', 'child_sort_mode', 'is_pinned'].sort());
   }
   assert.equal((await call('/collections/tree', { actor: 'none' })).status, 401);
+});
+
+integration('pins persist, enforce permissions and ownership, and survive alphabetical resets', async () => {
+  const pin = (collection, pinned, version, actor) => call(`/collections/${collection}/pin`, {
+    method: 'PATCH', body: { is_pinned: pinned, layout_version: version }, actor,
+  });
+  assert.equal((await pin(rootId, true, 0, 'none')).status, 401);
+  assert.equal((await pin(rootId, true, 0, 'denied')).status, 403);
+  assert.equal((await pin(foreignId, true, 0)).status, 404);
+  assert.equal((await pin('invalid', true, 0)).status, 400);
+  for (const invalid of [undefined, null, 'true', 1])
+    assert.equal((await pin(rootId, invalid, 0)).status, 400);
+  assert.equal((await pin(rootId, true, undefined)).status, 400);
+  assert.equal((await pin(rootId, true, 0)).body.layout_version, 1);
+  assert.equal((await pin(otherId, true, 1, 'member')).body.layout_version, 2);
+  assert.equal((await pin(rootId, true, 2)).body.changed, false);
+  assert.equal((await pin(rootId, false, 0)).status, 409);
+  assert.equal((await getNode(rootId)).is_pinned, true);
+  const snapshot = (await call('/collections/tree')).body;
+  assert.equal(snapshot.collections.filter(n => n.is_pinned).length, 2);
+  assert.deepEqual(orderedChildren(snapshot.collections, null).map(n => n.name), ['Other', 'Root']);
+  await db.collection('users').updateOne({ _id: owner._id }, { $set: { root_collection_sort_mode: 'manual' } });
+  assert.equal((await call('/collections/order', { method: 'PATCH', body: { parent_id: null, mode: 'alphabetical', layout_version: 2 } })).status, 200);
+  assert.equal((await getNode(rootId)).is_pinned, true);
+  assert.equal((await getNode(otherId)).is_pinned, true);
+  assert.equal((await pin(rootId, false, 3)).status, 200);
+  assert.equal((await getNode(rootId)).is_pinned, false);
+  assert.deepEqual((await getNode(rootId)).schematics, [schematicId]);
+  assert.equal((await getNode(rootId)).parent_id, undefined);
+});
+
+integration('manual placement cannot cross the pin boundary', async () => {
+  await db.collection('collections').updateOne({ _id: rootId }, { $set: { is_pinned: true } });
+  const result = await call(`/collections/${otherId}/placement`, { method: 'PATCH', body: {
+    parent_id: null, placement: { type: 'before', collection_id: String(rootId) }, layout_version: 0,
+  } });
+  assert.equal(result.status, 400);
+  assert.match(result.body.message, /Pinned collections/);
+  assert.equal((await call('/collections/tree')).body.layout_version, 0);
 });
 
 integration('moves enforce ownership, permissions, IDs, cycles, versions and preserve memberships', async () => {

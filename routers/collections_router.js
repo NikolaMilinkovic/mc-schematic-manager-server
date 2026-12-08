@@ -3,7 +3,7 @@ const { resolveStudioContext } = require('../controllers/schematics/methods/shar
 const { objectId, membershipError } = require('../utils/collectionMembership');
 const { tagTransaction } = require('../utils/studioTags');
 const { moveInput, parentId } = require('../utils/collectionHierarchy');
-const { layoutSnapshot, placementInput, placeCollection, resetOrder } = require('../utils/collectionOrdering');
+const { layoutSnapshot, placementInput, placeCollection, resetOrder, setPinned } = require('../utils/collectionOrdering');
 const router = express.Router();
 
 function hierarchyFailure(res, error, fallback) {
@@ -34,6 +34,7 @@ router.get('/tree', async (req, res) => {
         parent_id: node.parent_id == null ? null : String(node.parent_id),
         hierarchy_version: node.hierarchy_version ?? 0,
         child_sort_mode: node.child_sort_mode ?? 'alphabetical',
+        is_pinned: node.is_pinned === true,
         ...(node.sort_order != null ? { sort_order: node.sort_order } : {}),
       })),
     });
@@ -49,6 +50,16 @@ router.patch('/order', async (req, res) => {
     const result = await tagTransaction(session => resetOrder(ownerUser._id, parent, req.body.layout_version, session));
     res.json({ ...result, message: 'Collections sorted alphabetically.' });
   } catch (error) { return hierarchyFailure(res, error, 'Could not confirm sorting. Reload the tree before retrying.'); }
+});
+
+router.patch('/:id/pin', async (req, res) => {
+  try {
+    const { ownerUser } = await context(req);
+    if (!req.user.permissions?.collection?.edit_collection) throw membershipError(403, 'You do not have permission to organize collections.');
+    const id = objectId(req.params.id);
+    const result = await tagTransaction(session => setPinned(ownerUser._id, id, req.body?.is_pinned, req.body?.layout_version, session));
+    res.json({ ...result, message: req.body.is_pinned ? 'Collection pinned.' : 'Collection unpinned.' });
+  } catch (error) { return hierarchyFailure(res, error, 'Could not confirm the pin. Reload the tree before retrying.'); }
 });
 
 router.patch('/:id/placement', async (req, res) => {

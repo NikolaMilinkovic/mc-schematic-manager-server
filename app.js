@@ -27,6 +27,7 @@ const allowedOrigins = [
 ];
 
 const corsOptions = {
+  exposedHeaders: ['X-Schematic-Retrieval-Receipt'],
   origin: function (origin, callback) {
     if (!origin || allowedOrigins.includes(origin)) {
       callback(null, true);
@@ -43,6 +44,8 @@ app.set("views", path.join(__dirname, "views"));
 app.set("view engine", "jade");
 
 app.use(logger("dev"));
+// Three bounded preview images need more room than the default JSON limit.
+app.use('/schematics/generate-metadata', express.json({ limit: '4mb' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());
@@ -58,6 +61,8 @@ async function connectDB() {
     await mongoose.connect(conn_string);
     await require('./utils/schematicHash').assertHashReady(mongoose.connection.db);
     await require('./utils/studioTags').assertTagsReady(mongoose.connection.db);
+    app.locals.personalSchematics = await require('./utils/schematicPersonalReadiness')
+      .initializePersonalState(mongoose.connection.db);
     console.log("> Connected to DB");
   } catch (err) {
     console.error("mongo connection error", err);

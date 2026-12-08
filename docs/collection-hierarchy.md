@@ -57,6 +57,10 @@ On an uncertain write outcome, reload before retrying. A confirmed move/create r
 
 `PATCH /collections/order` accepts explicit `parent_id`, `mode: "alphabetical"`, and `layout_version`. It resets only that complete child group, clears its ranks, and preserves other groups' modes. Metadata update endpoints cannot assign ordering or hierarchy fields directly.
 
+`PATCH /collections/:id/pin` accepts boolean `is_pinned` and `layout_version`, with the same edit permission, studio scope, transaction guard, and layout conflict checks as ordering. Pins are shared collection layout preferences, persist across sessions, and default to false on legacy collections. Tree nodes expose `is_pinned`.
+
+Multiple pinned collections stay ahead of unpinned siblings at each level. Alphabetical or manual sorting applies within each group; alphabetical reset preserves pins. Manual placement cannot put unpinned collections before pins or pinned collections after unpinned siblings. Pin/unpin preserves parent, manual rank, and schematic membership.
+
 Update every API process and writer before enabling ordering. The frontend requires `ordering_version: 1` and retains known ordered data if an older API response omits the capability. This marker distinguishes API support from legacy records; it does not replace coordinated rollout. These optional fields require no migration or deployment-time application data rewrite.
 
 ## Frontend behavior
@@ -67,6 +71,7 @@ Update every API process and writer before enabling ordering. The frontend requi
 - One Library navbar destination; persistent 280px folder rail collapsing to 64px; folder drawer at 980px and below. Collection editor and creation use existing drawer/form styles.
 - Collection name/tag search remains available in the folder rail through the existing paginated summary API. Search fields stay fixed; results show their ancestor path. Old query responses are aborted/ignored, failures retain the query and offer retry, and results beyond 100 remain reachable through pagination.
 - Native links support browser back/forward. Parent navigation follows the actual parent; deletion returns to that parent.
+- Pin/unpin, sibling reordering, alphabetical reset, and moving to another parent update the tree immediately. Failed writes restore the previous layout and show an error toast; successful saves are silent. Network failures and layout conflicts require a tree reload before another layout write. Tree reads wait for pending writes, and account changes invalidate pending optimistic state.
 - Remembered location is scoped by authenticated actor and returned studio ID. Explicit root stores null. Missing/deleted/inaccessible saved IDs fall back to root with feedback. Failed tree reads preserve preferences and known data; refresh failures preserve editor drafts.
 - Account changes invalidate tree and asset reads/caches, including logout/login ABA. Older route cleanup cannot clear a newer collection's data. A stale route effect cannot override a newer browser URL.
 - Existing dark tokens, card/button/input/panel mixins, previews, uploads, membership picker, and confirmations are reused. Phone row actions wrap without clipping. Later sidebar extensions add context actions, direct schematic transfer, collection ordering, and Expand all / Collapse all; see the frontend [sidebar plan and verification](../../mc-schematic-manager-rework/docs/plans/library-sidebar-actions-and-ordering.md).

@@ -5,12 +5,15 @@ const Collection = require("../../../models/collection");
 const Schematic = require("../../../models/schematic");
 const { resolveStudioContext } = require('../../../controllers/schematics/methods/shared');
 const { resolveAssetTags, tagSearchCondition, tagError } = require('../../../utils/studioTags');
+const { SCHEMATIC_LIST_PROJECTION, enrichPersonalPage, signSchematicPage } = require('../../../utils/schematicPersonalQueries');
 const router = express.Router();
 
 const DEFAULT_PAGE_SIZE = 100;
 const MAX_PAGE_SIZE = 100;
 
 router.get("/:id", async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  res.vary("Authorization");
   try {
     const { id } = req.params;
     const page = Math.max(1, parseInt(req.query.page) || 1);
@@ -46,17 +49,20 @@ router.get("/:id", async (req, res) => {
     const [totalCount, schematics] = await Promise.all([
       Schematic.countDocuments(schematicFilter),
       Schematic.find(schematicFilter)
-        .select("-file -created_at -last_updated")
+        .select(SCHEMATIC_LIST_PROJECTION)
         .sort({ _id: 1 })
         .skip((page - 1) * pageSize)
         .limit(pageSize)
         .lean(),
     ]);
 
+    const summary = (await resolveAssetTags([collectionSummary(collection)], studio._id))[0];
+    const enriched = await enrichPersonalPage(req, schematics, studio._id);
+    const pageSchematics = await signSchematicPage(await resolveAssetTags(enriched, studio._id));
     res.status(200).json({
       collection: {
-        ...(await resolveAssetTags([collectionSummary(collection)], studio._id))[0],
-        schematics: await resolveAssetTags(schematics, studio._id),
+        ...summary,
+        schematics: pageSchematics,
       },
       totalCount,
       page,

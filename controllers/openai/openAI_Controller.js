@@ -91,22 +91,30 @@ async function runOpenAIImageAnalysis({
 	apiKey,
 	imageUrl,
 	imageBase64,
+	images,
+	instructions,
+	signal,
+	timeout = 45000,
+	maxOutputTokens,
 	prompt = DEFAULT_SCHEMATIC_PROMPT,
 	model = process.env.OPENAI_MODEL || process.env.OPENAI_FALLBACK_MODEL || "gpt-4.1-mini",
 	responseSchema,
 	schemaName = "minecraft_schematic_metadata",
 }) {
-	const imageInput = imageUrl
-		? { type: "input_image", image_url: imageUrl }
-		: {
-				type: "input_image",
-				image_url: imageBase64.startsWith("data:")
-					? imageBase64
-					: `data:image/png;base64,${imageBase64}`,
-			};
+	const imageUrls = images || [imageUrl || (imageBase64.startsWith("data:")
+		? imageBase64
+		: `data:image/png;base64,${imageBase64}`)];
+	const imageInputs = imageUrls.map((image_url) => ({
+		type: "input_image",
+		image_url,
+		detail: "auto",
+	}));
 
 	const requestPayload = {
 		model,
+		store: false,
+		...(instructions ? { instructions } : {}),
+		...(maxOutputTokens ? { max_output_tokens: maxOutputTokens } : {}),
 		input: [
 			{
 				role: "user",
@@ -115,7 +123,7 @@ async function runOpenAIImageAnalysis({
 						type: "input_text",
 						text: `${prompt}\n\nReturn JSON only.`,
 					},
-					imageInput,
+					...imageInputs,
 				],
 			},
 		],
@@ -133,6 +141,8 @@ async function runOpenAIImageAnalysis({
 		"https://api.openai.com/v1/responses",
 		requestPayload,
 		{
+			timeout,
+			signal,
 			headers: {
 				Authorization: `Bearer ${apiKey}`,
 				"Content-Type": "application/json",
@@ -162,6 +172,7 @@ async function runOpenAIImageAnalysis({
 
 	return {
 		model,
+		status: response?.data?.status,
 		result: extracted.result,
 		rawText: extracted.rawText,
 	};
@@ -241,4 +252,5 @@ async function analyzeImage(req, res) {
 module.exports = {
 	analyzeImage,
 	runImg1StartupTest,
+	runOpenAIImageAnalysis,
 };

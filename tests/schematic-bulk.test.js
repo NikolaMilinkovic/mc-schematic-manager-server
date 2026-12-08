@@ -36,7 +36,8 @@ const id = () => new mongoose.Types.ObjectId();
 const app = express();
 app.use(express.json());
 app.use((req, res, next) => {
-  req.user = req.headers['x-denied'] ? { ...owner, permissions: {} } : owner;
+  req.user = req.headers['x-denied'] ? { ...owner, permissions: {} } : User.hydrate(owner);
+  req.headers.authorization = owner.session_id;
   next();
 });
 app.use('/schematics', require('../routers/schematic_bulk_router'));
@@ -45,7 +46,7 @@ app.delete(
   require('../controllers/schematics/methods/removeSchematic'),
 );
 const sorted = (xs) => xs.map(String).sort();
-const req = () => ({ user: owner });
+const req = () => ({ user: User.hydrate(owner), headers: { authorization: owner.session_id } });
 async function call(route, body, denied = false, method = 'POST') {
   return fetch(endpoint + route, {
     method,
@@ -80,6 +81,7 @@ beforeEach(async () => {
   assets = [id(), id(), id()];
   owner = {
     _id: id(),
+    session_id: 'bulk-owner-session',
     role: 'owner',
     collections: [source, destination, other],
     schematics: assets,

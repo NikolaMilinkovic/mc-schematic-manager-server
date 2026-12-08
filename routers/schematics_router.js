@@ -4,7 +4,9 @@ const { body, check, validationResult } = require('express-validator');
 const schematicsController = require('../controllers/schematics/schematicsController');
 
 const router = express.Router();
+router.use(require('./schematic_personal_router'));
 router.use(require('./schematic_bulk_router'));
+router.post('/generate-metadata', require('../controllers/schematics/methods/generateMetadata').generateMetadata);
 
 function handleValidationErrors(req, res, next) {
   const errors = validationResult(req);

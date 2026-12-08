@@ -51,7 +51,7 @@ async function hierarchySnapshot(ownerId, session, { lock = false } = {}) {
     : await User.findById(ownerId).select('collections').session(session).lean();
   if (!owner) throw membershipError(404, 'Studio owner not found.');
   const nodes = await Collection.find({ _id: { $in: owner.collections || [] } })
-    .select('_id name parent_id hierarchy_version sort_order child_sort_mode').session(session).lean();
+    .select('_id name parent_id hierarchy_version sort_order child_sort_mode is_pinned').session(session).lean();
   validateHierarchy(nodes);
   return nodes;
 }

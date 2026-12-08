@@ -12,6 +12,8 @@ const {
   membershipError,
 } = require('./collectionMembership');
 const { deleteFromS3 } = require('./S3');
+const { deletePersonalForAssets } = require('./schematicPersonalCleanup');
+const { personalTransaction } = require('./schematicPersonalState');
 
 function schematicIds(values, limit = 500) {
   if (!Array.isArray(values) || !values.length || values.length > limit) {
@@ -163,11 +165,11 @@ async function moveSchematics(req, ids, sourceId, destinationId) {
 }
 
 async function deleteSchematics(req, ids) {
-  const rows = await libraryTransaction(
+  requirePermission(req, 'schematic', 'remove_schematic');
+  const rows = await personalTransaction(
     req,
-    'schematic',
-    'remove_schematic',
-    async ({ ownerUser, studio }, session) => {
+    async ({ actor, owner: ownerUser, studio }, session) => {
+      requirePermission({ user: actor }, 'schematic', 'remove_schematic');
       const assets = await availableSchematics(
         ids,
         studio._id,
@@ -187,6 +189,7 @@ async function deleteSchematics(req, ids) {
         },
         { session },
       );
+      await deletePersonalForAssets(studio._id, ids, session);
       await Schematic.deleteMany(
         { _id: { $in: ids }, studio_id: studio._id },
         { session },

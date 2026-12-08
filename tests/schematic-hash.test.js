@@ -47,6 +47,7 @@ function response() {
     json(body) { this.body = body; return this; },
     send(body) { this.body = body; return this; },
     set() { return this; },
+    vary() { return this; },
   });
 }
 function request(bytes = 'file-A', overrides = {}) {
@@ -172,7 +173,7 @@ integration('stale FAWE refresh cannot overwrite a replacement string', async ()
   const gate = new Promise(resolve => { release = resolve; });
   const started = new Promise(resolve => { entered = resolve; });
   faweHook = async (_, bytes) => { if (bytes.toString() === 'file-A') { entered(); await gate; } };
-  const stale = response(); const pending = refresh({ params: { id: a._id } }, stale);
+  const stale = response(); const pending = refresh({ user: { permissions: { schematic: { get_schematic: true } } }, params: { id: String(a._id) } }, stale);
   await started;
   await update(request('file-B', { params: { id: a._id } }), response());
   release(); await pending;
