@@ -1,22 +1,11 @@
-const Collection = require('../../../models/collection');
+const { readMemberships } = require('../../../utils/schematicReview');
 
 async function getSchematicsCurrentCollections(req, res) {
   try {
-    const { id } = req.params;
-
-    const collections = await Collection.find(
-      { schematics: id },
-      { _id: 1, name: 1 },
-    ).lean();
-
-    const currentCollections = collections.map((c) => ({
-      collection_id: c._id,
-      collection_name: c.name,
-    }));
-
-    return res.json({ currentCollections });
-  } catch (err) {
-    return res.status(500).json({ message: 'Error while fetching collections' });
+    return res.json(await readMemberships(req));
+  } catch (error) {
+    return res.status(error.status || 500).json({ code: error.code || 'SCHEMATIC_MEMBERSHIP_FAILED',
+      message: error.status ? error.message : 'Could not load collection membership.' });
   }
 }
 

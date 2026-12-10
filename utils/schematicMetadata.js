@@ -13,6 +13,17 @@ function metadataError(status, message, code = 'SCHEMATIC_METADATA_FAILED') {
   return Object.assign(new Error(message), { status, code });
 }
 
+function providerRetryAfter(headers = {}) {
+  const value = headers['retry-after'];
+  if (value !== undefined) {
+    const seconds = Number(value);
+    const delay = Number.isFinite(seconds) ? seconds : (Date.parse(value) - Date.now()) / 1000;
+    if (Number.isFinite(delay) && delay > 0) return Math.ceil(delay);
+  }
+  const milliseconds = Number(headers['retry-after-ms']);
+  return Number.isFinite(milliseconds) && milliseconds > 0 ? Math.ceil(milliseconds / 1000) : 60;
+}
+
 function validateMetadataImages(images) {
   if (!Array.isArray(images) || images.length !== 3)
     throw metadataError(400, 'Provide exactly three preview images.');
@@ -76,7 +87,7 @@ function validateMetadata(result, tags) {
       result.tag_matches.some(match => !match || typeof match.tag_name !== 'string' ||
         typeof match.reason !== 'string' || !match.reason.trim() || match.reason.length > 180 ||
         typeof match.describes_primary_subject !== 'boolean')) {
-    throw metadataError(502, 'Generated details were invalid. Please retry or enter them manually.');
+    throw metadataError(502, 'Generated details were invalid. Please retry or enter them manually.', 'SCHEMATIC_METADATA_INVALID');
   }
   return {
     name: result.name.trim(),
@@ -133,7 +144,7 @@ async function generateSchematicMetadata({
       prompt: 'Identify the main asset across all three views. Describe the whole primary object, not one incidental block or surrounding decoration.',
     });
     if (analysis.status !== 'completed')
-      throw metadataError(502, 'Generation did not complete. Please retry or enter details manually.');
+      throw metadataError(502, 'Generation did not complete. Please retry or enter details manually.', 'SCHEMATIC_METADATA_INVALID');
     subject = validateMetadata({ ...analysis.result, tag_matches: [] }, []);
 
     if (!selectableTags.length) return { ...subject, model };
@@ -173,7 +184,7 @@ async function generateSchematicMetadata({
     });
   } catch (error) {
     if (signal?.aborted) throw error;
-    if (error.code === 'SCHEMATIC_METADATA_FAILED') throw error;
+    if (/^SCHEMATIC_METADATA_/.test(error.code || '')) throw error;
     const provider = error.response?.data?.error;
     const status = error.response?.status || error.status;
     // Log diagnostic fields only: Axios errors include auth headers and images.
@@ -183,21 +194,34 @@ async function generateSchematicMetadata({
       code: provider?.code || error.code,
       parameter: provider?.param,
       requestId: error.response?.headers?.['x-request-id'],
+      tokenLimit: error.response?.headers?.['x-ratelimit-limit-tokens'],
+      remainingTokens: error.response?.headers?.['x-ratelimit-remaining-tokens'],
+      tokenReset: error.response?.headers?.['x-ratelimit-reset-tokens'],
+      requestLimit: error.response?.headers?.['x-ratelimit-limit-requests'],
+      remainingRequests: error.response?.headers?.['x-ratelimit-remaining-requests'],
+      requestReset: error.response?.headers?.['x-ratelimit-reset-requests'],
     });
     if (['credit_balance_exhausted', 'insufficient_quota', 'billing_hard_limit_reached'].includes(provider?.code)) {
-      throw metadataError(503, 'Automatic details are unavailable because OpenAI API credits are exhausted. Ask your studio owner to add credits, or enter details manually.');
+      throw metadataError(503, 'Automatic details are unavailable because OpenAI API credits are exhausted. Ask your studio owner to add credits, or enter details manually.', 'SCHEMATIC_METADATA_QUOTA');
     }
     if (status === 401 || provider?.code === 'invalid_api_key') {
-      throw metadataError(503, 'OpenAI rejected the API key. Update OPENAI_API_KEY in the backend .env file and restart the backend, or enter details manually.');
+      throw metadataError(503, 'OpenAI rejected the API key. Update OPENAI_API_KEY in the backend .env file and restart the backend, or enter details manually.', 'SCHEMATIC_METADATA_CONFIGURATION');
     }
     if (provider?.code === 'model_not_found' || provider?.code === 'model_not_available') {
-      throw metadataError(503, `The configured OpenAI model "${model}" is unavailable to this API key. Set OPENAI_SCHEMATIC_MODEL in the backend .env file to an available model and restart the backend.`);
+      throw metadataError(503, `The configured OpenAI model "${model}" is unavailable to this API key. Set OPENAI_SCHEMATIC_MODEL in the backend .env file to an available model and restart the backend.`, 'SCHEMATIC_METADATA_CONFIGURATION');
     }
     if (status === 403) {
-      throw metadataError(503, 'OpenAI denied this request. Check the backend API key permissions, or enter details manually.');
+      throw metadataError(503, 'OpenAI denied this request. Check the backend API key permissions, or enter details manually.', 'SCHEMATIC_METADATA_CONFIGURATION');
     }
     if (status === 429) {
-      throw metadataError(503, 'OpenAI rate limit reached. Please retry shortly or enter details manually.');
+      throw Object.assign(metadataError(503, 'OpenAI rate limit reached. Please retry shortly or enter details manually.', 'SCHEMATIC_METADATA_RATE_LIMITED'), {
+        retryAfterSeconds: providerRetryAfter(error.response?.headers),
+      });
+    }
+    if (status === 503) {
+      throw Object.assign(metadataError(503, 'OpenAI is temporarily busy. Please retry shortly or enter details manually.', 'SCHEMATIC_METADATA_BUSY'), {
+        retryAfterSeconds: providerRetryAfter(error.response?.headers),
+      });
     }
     if (error.code === 'ECONNABORTED') {
       throw metadataError(504, 'OpenAI generation timed out. Please retry or enter details manually.');
@@ -206,7 +230,7 @@ async function generateSchematicMetadata({
     throw metadataError(502, 'Could not generate details. Please retry or enter them manually.');
   }
   if (analysis.status !== 'completed')
-    throw metadataError(502, 'Generation did not complete. Please retry or enter details manually.');
+    throw metadataError(502, 'Generation did not complete. Please retry or enter details manually.', 'SCHEMATIC_METADATA_INVALID');
   return { ...validateMetadata({ ...subject, tag_matches: analysis.result?.tag_matches }, selectableTags), model };
 }
 

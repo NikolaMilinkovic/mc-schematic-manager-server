@@ -4,6 +4,7 @@ const { body, check, validationResult } = require('express-validator');
 const schematicsController = require('../controllers/schematics/schematicsController');
 
 const router = express.Router();
+router.get('/upload-capabilities', (_req, res) => res.json({ review_contract_version: 1, max_file_bytes: Number(process.env.SCHEMATIC_MAX_FILE_BYTES || 10 * 1024 * 1024) }));
 router.use(require('./schematic_personal_router'));
 router.use(require('./schematic_bulk_router'));
 router.post('/generate-metadata', require('../controllers/schematics/methods/generateMetadata').generateMetadata);
@@ -36,7 +37,7 @@ router.patch(
   schematicUpload,
   [
     check('id').notEmpty().withMessage('ID parameter must not be empty!').escape(),
-    body('schematicName').notEmpty().withMessage('Schematic name is required').escape(),
+    body('schematicName').notEmpty().withMessage('Schematic name is required').if((_value, { req }) => !Object.hasOwn(req.body, 'expectedVersion')).escape(),
     body('blurHash').optional().escape(),
     body('blurHashWidth').optional().escape(),
     body('blurHashHeight').optional().escape(),

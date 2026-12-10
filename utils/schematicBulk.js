@@ -164,7 +164,11 @@ async function moveSchematics(req, ids, sourceId, destinationId) {
   );
 }
 
-async function deleteSchematics(req, ids) {
+async function deleteSchematics(req, ids, options = {}) {
+  const guarded = Object.hasOwn(options, 'expectedVersion');
+  const review = guarded ? require('./schematicReview') : null;
+  const version = guarded ? review.expectedVersion(options.expectedVersion) : undefined;
+  if (guarded && ids.length !== 1) throw membershipError(400, 'Version guards require one schematic.');
   requirePermission(req, 'schematic', 'remove_schematic');
   const rows = await personalTransaction(
     req,
@@ -174,8 +178,9 @@ async function deleteSchematics(req, ids) {
         ids,
         studio._id,
         session,
-        '_id image.key',
+        '_id image.key __v',
       );
+      if (guarded) review.assertVersion(assets[0], version);
       await User.updateOne(
         { _id: ownerUser._id },
         { $pull: { schematics: { $in: ids } } },
@@ -191,7 +196,7 @@ async function deleteSchematics(req, ids) {
       );
       await deletePersonalForAssets(studio._id, ids, session);
       await Schematic.deleteMany(
-        { _id: { $in: ids }, studio_id: studio._id },
+        { _id: { $in: ids }, studio_id: studio._id, ...(guarded ? review.versionFilter(version) : {}) },
         { session },
       );
       return assets;

@@ -24,7 +24,7 @@ function createMetadataHandler({
         throw metadataError(403, 'You do not have permission to generate schematic details.');
       const images = validateMetadataImages(req.body?.images);
       const apiKey = getApiKey();
-      if (!apiKey) throw metadataError(503, 'Automatic details are unavailable. Please enter them manually.');
+      if (!apiKey) throw metadataError(503, 'Automatic details are unavailable. Please enter them manually.', 'SCHEMATIC_METADATA_CONFIGURATION');
       const { studio } = await resolveContext(req);
       if (!studio) throw metadataError(404, 'Studio not found.');
       studioKey = String(studio._id);
@@ -49,8 +49,11 @@ function createMetadataHandler({
     } catch (error) {
       if (controller.signal.aborted || res.destroyed) return;
       const status = error.status || (error.code === 'ECONNABORTED' ? 504 : 502);
+      if (Number.isFinite(error.retryAfterSeconds) && error.retryAfterSeconds > 0)
+        res.set('Retry-After', String(Math.ceil(error.retryAfterSeconds)));
       res.status(status).json({
-        code: error.code === 'SCHEMATIC_METADATA_BUSY' ? error.code : 'SCHEMATIC_METADATA_FAILED',
+        code: /^SCHEMATIC_METADATA_[A-Z_]+$/.test(error.code || '') ? error.code : 'SCHEMATIC_METADATA_FAILED',
+        retryable: ![400, 401, 403, 404].includes(status) && !['SCHEMATIC_METADATA_CONFIGURATION', 'SCHEMATIC_METADATA_QUOTA', 'SCHEMATIC_METADATA_INVALID'].includes(error.code),
         message: error.status ? error.message : 'Could not generate details. Please retry or enter them manually.',
       });
     } finally {

@@ -9,11 +9,12 @@ async function getSchematic(req, res) {
       return res.status(404).json({ message: 'Schematic not found' });
     }
 
-    const schematic = await Schematic.findOne({ _id: req.params.id, studio_id: studio._id }).lean();
+    const schematic = await Schematic.findOne({ _id: req.params.id, studio_id: studio._id }).select("-file -fawe_string").lean();
     if (!schematic) {
       return res.status(404).json({ message: 'Schematic not found' });
     }
 
+    schematic.__v ??= 0;
     if (schematic.image?.key) {
       schematic.image.url = await generatePresignedGetUrl(schematic.image.key);
     }

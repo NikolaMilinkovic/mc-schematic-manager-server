@@ -27,7 +27,7 @@ const allowedOrigins = [
 ];
 
 const corsOptions = {
-  exposedHeaders: ['X-Schematic-Retrieval-Receipt'],
+  exposedHeaders: ['X-Schematic-Retrieval-Receipt', 'Retry-After'],
   origin: function (origin, callback) {
     if (!origin || allowedOrigins.includes(origin)) {
       callback(null, true);

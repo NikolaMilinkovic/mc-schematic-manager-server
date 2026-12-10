@@ -16,6 +16,8 @@ async function updateSchematic(req, res) {
   let writeAttempted = false;
   let committed = false;
   try {
+    if (Object.hasOwn(req.body, 'expectedVersion') || Object.hasOwn(req.body, 'expectedCollectionIds'))
+      return await require('../../../utils/schematicReview').updateReviewSchematic(req, res);
     if (!req.user?.permissions?.schematic?.edit_schematic) throw tagError(req.user ? 403 : 401, 'You do not have permission to edit schematics.');
     const { ownerUser, studio } = await resolveStudioContext(req);
     if (!ownerUser || !studio) return res.status(404).json({ message: 'Studio context not found for current user.' });

@@ -12,6 +12,7 @@
     "test:tags": "node --test tests/studio-tags.test.js",
     "test:hierarchy": "node --test tests/collection-hierarchy.test.js",
     "test:descriptions": "node --test tests/schematic-descriptions.test.js",
+    "test:review": "node --test tests/schematic-review.test.js",
     "test:metadata": "node tests/schematic-metadata.test.js",
     "test:personal": "node --test tests/schematic-personal-state.test.js tests/schematic-personal-writes.test.js tests/schematic-personal-queries.test.js",
     "prepare:personal": "node scripts/schematic-personal-state.js",

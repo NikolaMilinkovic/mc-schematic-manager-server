@@ -170,6 +170,27 @@ test('existing single-image helper remains compatible', async (t) => {
   assert.deepEqual(result.result, metadata);
 });
 
+test('provider throttling preserves Retry-After seconds/date and defaults to a minute', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const post = t.mock.method(axios, 'post');
+  for (const [headers, minimum, maximum] of [
+    [{ 'retry-after': '90' }, 90, 90],
+    [{ 'retry-after': new Date(Date.now() + 120000).toUTCString() }, 118, 120],
+    [{ 'retry-after-ms': '1250' }, 2, 2],
+    [{}, 60, 60],
+    [{ 'retry-after': 'invalid' }, 60, 60],
+  ]) {
+    post.mock.mockImplementation(async () => { throw Object.assign(new Error('throttled'), {
+      response: { status: 429, headers, data: { error: { code: 'rate_limit_exceeded' } } },
+    }); });
+    await assert.rejects(generateSchematicMetadata({ images, tags, apiKey: 'test' }), error => {
+      assert.equal(error.status, 503);
+      assert.ok(error.retryAfterSeconds >= minimum && error.retryAfterSeconds <= maximum);
+      return true;
+    });
+  }
+});
+
 function handler(overrides = {}) {
   return createMetadataHandler({
     resolveContext: async () => ({ studio: { _id: 'studio-a' } }),
@@ -236,6 +257,17 @@ test('one active generation per studio; rejected requests cannot release another
   release.resolve(); await first.done;
   const next = call(run); await next.done;
   assert.equal(next.res.statusCode, 200);
+});
+
+test('metadata endpoint forwards provider retry delay without exposing provider data', async () => {
+  const run = handler({ generate: async () => { throw Object.assign(new Error('OpenAI rate limit reached.'), {
+    status: 503, retryAfterSeconds: 90, response: { headers: { authorization: 'secret' } },
+  }); } });
+  const { res, done } = call(run);
+  await done;
+  assert.equal(res.statusCode, 503);
+  assert.equal(res.headers['Retry-After'], '90');
+  assert.deepEqual(res.data, { code: 'SCHEMATIC_METADATA_FAILED', retryable: true, message: 'OpenAI rate limit reached.' });
 });
 
 test('paid generation is limited to ten attempts per minute per studio', async () => {
