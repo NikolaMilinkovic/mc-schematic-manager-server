@@ -12,6 +12,7 @@ const SchematicSchema = new Schema ({
   },
   tags: { type: [String], default: [] },
   tag_ids: [{ type: Schema.Types.ObjectId, ref: 'Tag' }],
+  project_id: { type: Schema.Types.ObjectId, ref: 'Project', default: null },
   created_at: { type: Date, required: true, default: Date.now() },
   original_file_name: { type: String },
   file: { type: Buffer, required: true },
@@ -43,6 +44,8 @@ const SchematicSchema = new Schema ({
 
 SchematicSchema.index({ name: 1 });
 SchematicSchema.index({ studio_id: 1 });
+const { key: projectKey, ...projectOptions } = require('../utils/schematicProjectIndexes').SCHEMATIC_PROJECT_INDEX;
+SchematicSchema.index(projectKey, projectOptions);
 SchematicSchema.index({ tags: 1 });
 SchematicSchema.index({ tag_ids: 1 }, { name: 'tag_references' });
 SchematicSchema.index({ file: 1 });

@@ -6,7 +6,7 @@ const { editableCollection, membershipFailure } = require('../../../utils/collec
 const { resolveAssetTags, tagFailure } = require('../../../utils/studioTags');
 const {
   SCHEMATIC_LIST_PROJECTION, parseSchematicListQuery, schematicListFilter,
-  getPersonalSchematics, enrichPersonalPage, signSchematicPage,
+  getPersonalSchematics, enrichPersonalPage, signSchematicPage, getScopedLibrarySchematics,
 } = require('../../../utils/schematicPersonalQueries');
 const { personalFailure } = require('../../../utils/schematicPersonalState');
 
@@ -18,6 +18,7 @@ async function getAllSchematics(req, res) {
     if (parsed.view !== 'library') {
       return res.status(200).json(await getPersonalSchematics(req, parsed));
     }
+    if (parsed.projectFilter) return res.json(await getScopedLibrarySchematics(req, parsed));
     const context = await resolveStudioContext(req);
     const { studio } = context;
     let membershipIds;

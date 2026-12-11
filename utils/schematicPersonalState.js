@@ -52,7 +52,7 @@ async function personalTransaction(req, work, { readOnly = false } = {}) {
       if (!owner) throw personalError(404, 'Studio owner not found.');
       const Model = captured.kind === 'User' ? User : StudioUser;
       const actor = await Model.findOne({ _id: captured.actorId, session_id: captured.credential })
-        .select('_id parent_user_id permissions').session(session);
+        .select('_id role parent_user_id permissions').session(session);
       if (!actor) throw personalError(401, 'The current session is no longer valid.');
       if (captured.kind === 'StudioUser' && String(actor.parent_user_id) !== String(owner._id)) {
         throw personalError(404, 'Studio not found.');

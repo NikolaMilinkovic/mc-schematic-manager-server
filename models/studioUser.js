@@ -22,7 +22,14 @@ const StudioUserSchema = new Schema ({
         default: 'https://res.cloudinary.com/dm7ymtpki/image/upload/v1717774667/mc-schematic-manager-images/xbcldkvm8tpj3dri4jgg.jpg'
     },
   },
+  project_permission_revision: { type: Number, default: 0, min: 0, validate: Number.isSafeInteger },
   permissions: {
+    project: {
+      read: { type: Boolean, default: false },
+      create: { type: Boolean, default: false },
+      edit: { type: Boolean, default: false },
+      delete: { type: Boolean, default: false },
+    },
     schematic: {
       get_schematic: {  type: Boolean, default: true },
       edit_schematic: {  type: Boolean, default: true },

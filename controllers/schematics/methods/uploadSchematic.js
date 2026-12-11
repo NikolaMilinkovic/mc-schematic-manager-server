@@ -10,6 +10,7 @@ const {
 } = require('../../../utils/schematicWrites');
 const { Schematic, User, resolveStudioContext } = require('./shared');
 const { schematicDescription } = require('../../../utils/schematicDescription');
+const { projectTarget, preflightProjectUpload, validateProjectUpload } = require('../../../utils/schematicProjects');
 
 async function uploadSchematic(req, res) {
   let imageData;
@@ -18,6 +19,9 @@ async function uploadSchematic(req, res) {
   let committed = false;
   try {
     if (!req.file) return res.status(400).json({ message: 'Missing schematic file.' });
+    const scoped = Object.hasOwn(req.body, 'project_id');
+    const targetProject = scoped ? projectTarget(req.body.project_id, { multipart: true }) : null;
+    if (scoped) await preflightProjectUpload(req, targetProject);
     const { ownerUser, studio } = await resolveStudioContext(req);
     if (!ownerUser || !studio) return res.status(404).json({ message: 'Studio context not found for current user.' });
     const { originalname, buffer } = req.file;
@@ -38,6 +42,7 @@ async function uploadSchematic(req, res) {
     const values = {
       _id: schematicId,
       name: schematicName, description, studio_id: studio._id, content_hash: hash,
+      project_id: targetProject,
       tag_ids: tagIds, original_file_name: originalname, file: buffer,
       fawe_string: `//schematic load ${fawe.type} url:${fawe.upload}`,
       image: { key: imageData.key, url: imageData.url },
@@ -46,6 +51,7 @@ async function uploadSchematic(req, res) {
     writeAttempted = true;
     const assignedTags = await tagTransaction(async session => {
       await lockLibrary(ownerUser._id, session);
+      if (scoped) await validateProjectUpload(req, { ownerId: ownerUser._id, studioId: studio._id, target: targetProject }, session);
       await touchTagIds(studio._id, tagIds, session);
       const tags = await validateTagIds(studio._id, tagIds, session);
       await Schematic.create([values], { session });
@@ -57,6 +63,7 @@ async function uploadSchematic(req, res) {
     const warnings = await linkCollections(schematicId, collectionIds, [], { ownerUser, studio });
     const names = new Map(assignedTags.map(tag => [String(tag._id), tag.name]));
     return res.status(201).json({ message: 'Schematic uploaded successfully.', schematic_id: schematicId,
+      project_id: targetProject ? String(targetProject) : null, version: 0,
       description, tag_ids: tagIds.map(String), tags: tagIds.map(id => names.get(String(id))), warnings });
   } catch (error) {
     const definite = !error.commitUncertain && (!writeAttempted || error.definiteAbort || isHashDuplicate(error) || error instanceof mongoose.Error.ValidationError);

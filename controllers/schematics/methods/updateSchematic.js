@@ -16,6 +16,7 @@ async function updateSchematic(req, res) {
   let writeAttempted = false;
   let committed = false;
   try {
+    if (Object.hasOwn(req.body, 'project_id')) throw tagError(400, 'Use the project-assignment endpoint to change project ownership.', 'SCHEMATIC_PROJECT_PAYLOAD_INVALID');
     if (Object.hasOwn(req.body, 'expectedVersion') || Object.hasOwn(req.body, 'expectedCollectionIds'))
       return await require('../../../utils/schematicReview').updateReviewSchematic(req, res);
     if (!req.user?.permissions?.schematic?.edit_schematic) throw tagError(req.user ? 403 : 401, 'You do not have permission to edit schematics.');

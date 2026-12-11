@@ -4,6 +4,12 @@
   "private": true,
   "scripts": {
     "start": "node ./bin/www",
+    "test:platform": "node --test tests/platform-foundation.test.js",
+    "test:projects": "node --test tests/project-foundation.test.js tests/project-api.test.js",
+    "test:schematic-projects": "node --test tests/schematic-projects.test.js",
+    "prepare:schematic-projects": "node scripts/schematic-project-storage.js",
+    "prepare:projects": "node scripts/project-storage.js",
+    "audit:platform-storage": "node scripts/audit-platform-storage.js",
     "heroku-postbuild": "mkdir ./.cache && mv /app/.cache/puppeteer ./.cache",
     "test:hash": "node --test tests/schematic-hash.test.js",
     "migrate:hash": "node scripts/schematic-content-hash.js",

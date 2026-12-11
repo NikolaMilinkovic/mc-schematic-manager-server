@@ -155,7 +155,6 @@ Scoped lint passed for the new tag page/store/selector and HTTP/save helpers. Gl
 
 ## References
 
-- [Existing overhaul scope](../../../mc-schematic-manager-rework/docs/project_overhaul_suggestions.md).
 - [Existing hash migration plan](schematic-content-hash.md) and [migration runbook](../schematic-hash-migration.md).
 - [MongoDB transaction availability, conflicts, and stale reads](https://www.mongodb.com/docs/manual/core/transactions-production-consideration/).
 - [Mongoose 8 transactions, retries, and session rules](https://mongoosejs.com/docs/8.x/docs/transactions.html).

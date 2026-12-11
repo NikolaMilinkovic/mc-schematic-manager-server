@@ -15,6 +15,7 @@ async function getSchematic(req, res) {
     }
 
     schematic.__v ??= 0;
+    schematic.project_id ??= null;
     if (schematic.image?.key) {
       schematic.image.url = await generatePresignedGetUrl(schematic.image.key);
     }

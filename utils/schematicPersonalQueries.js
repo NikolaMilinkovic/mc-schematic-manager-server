@@ -10,6 +10,7 @@ const {
 
 const SCHEMATIC_LIST_PROJECTION = {
   _id: 1, name: 1, description: 1, tag_ids: 1, created_at: 1, last_updated: 1,
+  project_id: 1, __v: 1,
   original_file_name: 1, 'image.key': 1,
   'blur_hash.hash': 1, 'blur_hash.width': 1, 'blur_hash.height': 1,
 };
@@ -33,7 +34,7 @@ function badQuery(message) { return Object.assign(new Error(message), { status: 
 function parseSchematicListQuery(query) {
   const view = query.view === undefined ? 'library' : query.view;
   if (view !== 'library' && view !== 'favorites' && view !== 'frequently-used') throw badQuery('Unsupported schematic view.');
-  for (const key of ['page', 'pageSize', 'search', 'collections', 'ids']) {
+  for (const key of ['page', 'pageSize', 'search', 'collections', 'ids', 'project']) {
     if (query[key] !== undefined && typeof query[key] !== 'string') throw badQuery(`Invalid ${key} query.`);
   }
   const page = Math.max(1, parseInt(query.page, 10) || 1);
@@ -46,11 +47,13 @@ function parseSchematicListQuery(query) {
     if (!values.length || values.length > 100 || new Set(values).size !== values.length) throw badQuery('Request 1–100 unique schematic IDs.');
     ids = values.map(objectId);
   }
-  return { view, page, pageSize, search: query.search?.trim() || '', collectionIds, ...(ids ? { ids } : {}) };
+  const projectFilter = query.project === undefined ? undefined : require('./schematicProjects').parseProjectFilter(query.project);
+  return { view, page, pageSize, search: query.search?.trim() || '', collectionIds, ...(ids ? { ids } : {}),
+    ...(projectFilter ? { projectFilter } : {}) };
 }
 
 async function schematicListFilter(studioId, readableIds, query, parsed, session) {
-  const filter = { studio_id: studioId };
+  const filter = { studio_id: studioId, ...parsed.projectFilter };
   if (parsed.collectionIds.length) {
     const readable = new Set((readableIds || []).map((value) => String(value).toLowerCase()));
     const ids = parsed.collectionIds.filter((id) => readable.has(String(id)));
@@ -101,6 +104,7 @@ async function enrichPersonalPage(req, assets, studioId, session) {
 
 async function signSchematicPage(assets) {
   return Promise.all(assets.map(async (asset) => {
+    asset = { ...asset, project_id: asset.project_id ?? null, __v: asset.__v ?? 0 };
     if (!asset.image?.key) return asset;
     const { generatePresignedGetUrl } = require('./S3');
     return { ...asset, image: { key: asset.image.key, url: await generatePresignedGetUrl(asset.image.key) } };
@@ -136,6 +140,7 @@ function personalListPipeline(scope, filter, { view, page, pageSize }) {
 async function getPersonalSchematics(req, parsed = parseSchematicListQuery(req.query)) {
   requirePersonalStorage(req);
   const result = await personalReadTransaction(req, async (context, session) => {
+    await require('./schematicProjects').authorizeProjectQuery(req, parsed, context, session);
     const filter = await schematicListFilter(context.studio._id, context.owner.collections, req.query, parsed, session);
     let members;
     if (req.query.membershipCollectionId !== undefined) {
@@ -155,6 +160,28 @@ async function getPersonalSchematics(req, parsed = parseSchematicListQuery(req.q
     data.schematics = await resolveAssetTags(data.schematics, context.studio._id, session);
     if (members) data.schematics = data.schematics.map((asset) => ({ ...asset, isInCollection: members.has(String(asset._id)) }));
     return data;
+  });
+  return { ...result, schematics: await signSchematicPage(result.schematics) };
+}
+
+async function getScopedLibrarySchematics(req, parsed) {
+  require('./schematicProjects').requireSchematicProjects(req);
+  const result = await personalReadTransaction(req, async (context, session) => {
+    await require('./schematicProjects').authorizeProjectQuery(req, parsed, context, session);
+    const filter = await schematicListFilter(context.studio._id, context.owner.collections, req.query, parsed, session);
+    const totalCount = await Schematic.countDocuments(filter).session(session);
+    const rows = await Schematic.find(filter).select(SCHEMATIC_LIST_PROJECTION)
+      .sort({ created_at: -1, _id: -1 }).skip((parsed.page - 1) * parsed.pageSize).limit(parsed.pageSize).session(session).lean();
+    const enriched = await enrichPersonalPage(req, rows, context.studio._id, session);
+    const schematics = await resolveAssetTags(enriched, context.studio._id, session);
+    if (req.query.membershipCollectionId !== undefined) {
+      const { collection } = await editableCollection({ user: context.actor }, req.query.membershipCollectionId, {
+        context: { ownerUser: context.owner, studio: context.studio }, includeMembers: true, session,
+      });
+      const members = new Set((collection.schematics || []).map(String));
+      for (const row of schematics) row.isInCollection = members.has(String(row._id));
+    }
+    return { schematics, totalCount, page: parsed.page, pageSize: parsed.pageSize };
   });
   return { ...result, schematics: await signSchematicPage(result.schematics) };
 }
@@ -179,4 +206,5 @@ async function getPersonalMetadata(req, values) {
 module.exports = {
   SCHEMATIC_LIST_PROJECTION, PERSONAL_VIEWS, parseSchematicListQuery, schematicListFilter,
   enrichPersonalPage, signSchematicPage, personalListPipeline, getPersonalSchematics, getPersonalMetadata,
+  getScopedLibrarySchematics,
 };

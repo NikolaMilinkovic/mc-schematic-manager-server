@@ -63,6 +63,8 @@ async function connectDB() {
     await require('./utils/studioTags').assertTagsReady(mongoose.connection.db);
     app.locals.personalSchematics = await require('./utils/schematicPersonalReadiness')
       .initializePersonalState(mongoose.connection.db);
+    app.locals.projectCatalog = await require('./utils/projectReadiness')
+      .initializeProjectCatalog(mongoose.connection.db);
     console.log("> Connected to DB");
   } catch (err) {
     console.error("mongo connection error", err);
@@ -127,6 +129,8 @@ app.use("/auth", authRouter);
 // ===== PROTECTED ROUTES =====
 app.use(authenticateUser);
 
+app.use('/platform', require('./routers/platform_router'));
+app.use('/projects', require('./routers/projects_router'));
 app.use('/tags', require('./routers/tags_router'));
 app.use('/collections', require('./routers/collections_router'));
 

@@ -4,6 +4,7 @@ const { body, check, validationResult } = require('express-validator');
 const schematicsController = require('../controllers/schematics/schematicsController');
 
 const router = express.Router();
+router.use(require('./schematic_project_router'));
 router.get('/upload-capabilities', (_req, res) => res.json({ review_contract_version: 1, max_file_bytes: Number(process.env.SCHEMATIC_MAX_FILE_BYTES || 10 * 1024 * 1024) }));
 router.use(require('./schematic_personal_router'));
 router.use(require('./schematic_bulk_router'));
